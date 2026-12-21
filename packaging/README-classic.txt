@@ -24,8 +24,9 @@ Converting
   Textures, meshes and sky are uploaded to your Roblox account (each asset only once) and a .rbxl
   is written to the data folder's "output" folder (or the folder set in Settings > Output).
 - Open the .rbxl in Studio, publish it (File > Publish to Roblox), then press "Finalize Map" in the
-  Source2ToRoblox toolbar to build unions and PBR materials (including the glow of lamps, screens and
-  other self-illuminated surfaces), and publish again.
+  Source2ToRoblox toolbar to build unions and PBR materials (normal, roughness and metalness maps and
+  the glow of lamps, screens and other self-illuminated surfaces, on props and on world part textures),
+  and publish again. Until then the colour textures show as usual.
 
 Content check (before anything is uploaded)
 - Every image is checked first, because images Roblox rejects can get your account warned or banned:

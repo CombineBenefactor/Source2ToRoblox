@@ -29,6 +29,10 @@ struct EnumValue {
 struct ContentId {
     std::string url;
 };
+// The newer Content property type (e.g. Texture.EmissiveMaskContent); only URIs (or none) are written.
+struct ContentUri {
+    std::string uri;
+};
 struct ProtectedString {
     std::string text;
 };
@@ -53,7 +57,7 @@ struct Ref {
 };
 
 using Value = std::variant<std::string, bool, int32_t, float, double, int64_t, Color3, Color3u8, Vector3f, CFrameF, EnumValue,
-                           ContentId, ProtectedString, BinaryString, NumberRange, NumberSequence, ColorSequence, Ref>;
+                           ContentId, ProtectedString, BinaryString, NumberRange, NumberSequence, ColorSequence, Ref, ContentUri>;
 
 // Attribute values supported by AttributesSerialize.
 using AttributeValue = std::variant<std::string, bool, double, Vector3f, Color3>;

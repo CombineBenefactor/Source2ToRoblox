@@ -17,6 +17,9 @@
 #include "convert/CloudFinalize.h"
 #include "convert/ContentCheck.h"
 #include "convert/ClipGore.h"
+#include "convert/WorldGeometry.h"
+#include "roblox/Instance.h"
+#include "roblox/PlaceFile.h"
 #include "app/Edition.h"
 #include "app/FlaggedStore.h"
 #include "app/Version.h"
@@ -242,6 +245,47 @@ static int selfTestCommand() {
 }
 
 // Dev tool: shader / texture slot statistics for every material a map uses.
+// Dev: writes a small model with the Texture / SurfaceAppearance properties the converter sets (place writer test).
+static int writeTestModelCommand(const char* out) {
+    using namespace rbx;
+    Instance root("DataModel");
+    Instance* model = root.add("Model", "S2R_WriterTest");
+    for (int i = 0; i < 3; ++i) {
+        Instance* t = model->add("Texture", std::format("T{}", i));
+        t->set("Texture", ContentId{"rbxassetid://76208147260101"});
+        t->set("Rotation", 33.5f);
+        if (i != 1) {
+            t->set("NormalMap", ContentId{"rbxassetid://111"});
+            t->set("RoughnessMap", ContentId{"rbxassetid://222"});
+            t->set("MetalnessMap", ContentId{"rbxassetid://333"});
+            t->set("EmissiveMaskContent", ContentUri{std::format("rbxassetid://44{}", i)});
+            t->set("EmissiveStrength", 2.5f);
+            t->set("EmissiveTint", toColor3(1, 0.5, 0.25));
+            t->setAttribute("S2R_Pbr", true);
+        }
+    }
+    Instance* sa = model->add("SurfaceAppearance", "SA");
+    sa->set("ColorMap", ContentId{"rbxassetid://76208147260101"});
+    sa->set("EmissiveMaskContent", ContentUri{"rbxassetid://555"});
+    sa->set("EmissiveStrength", 3.0f);
+    writeFileBytes(utf8ToPath(out), writeBinary(root));
+    std::cout << "wrote " << out << "\n";
+    return 0;
+}
+
+// Dev: Texture settings for a part at the origin (identity rotation) and a source UV mapping (texture placement test).
+// texplace slab|wedge sx sy sz gux guy guz gvx gvy gvz u0 v0
+static int texPlaceCommand(char** a) {
+    PartSpec ps;
+    ps.kind = std::string(a[2]) == "wedge" ? PartSpec::Kind::Wedge : PartSpec::Kind::Block;
+    ps.size = {std::stod(a[3]), std::stod(a[4]), std::stod(a[5])};
+    Vec3 gu{std::stod(a[6]), std::stod(a[7]), std::stod(a[8])}, gv{std::stod(a[9]), std::stod(a[10]), std::stod(a[11])};
+    placeTextureForTest(ps, {0, 0, 0}, gu, gv, std::stod(a[12]), std::stod(a[13]));
+    std::cout << std::format("{} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f} {}\n", ps.textured ? 1 : 0, ps.studsPerTileU, ps.studsPerTileV, ps.offsetU,
+                             ps.offsetV, ps.textureRotation, static_cast<int>(ps.textureFlip));
+    return 0;
+}
+
 // Dev: every self-illuminated material of a map, with its self-illum textures and parameters.
 static int selfIllumCommand(const std::string& gameRoot, const std::string& mod, const std::string& map, const std::string& mapVpk) {
     GameFileSystem fsys;
@@ -927,6 +971,8 @@ int main(int argc, char** argv) {
         }
         if (cmd == "meshinfo" && argc >= 6) return meshInfoCommand(argv[2], argv[3], argv[4], argv[5]);
         if (cmd == "materials" && argc >= 5) return materialsCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
+        if (cmd == "texplace" && argc >= 14) return texPlaceCommand(argv);
+        if (cmd == "write-test-model" && argc >= 3) return writeTestModelCommand(argv[2]);
         if (cmd == "selfillum" && argc >= 5) return selfIllumCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "events" && argc >= 5) return eventsCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "tex" && argc >= 5) return dumpTexture(argv[2], argv[3], argv[4]);

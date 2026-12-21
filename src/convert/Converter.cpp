@@ -755,8 +755,9 @@ void MapConverter::buildGeometry() {
             100.0 * total.partArea / std::max(1.0, total.partArea + total.meshArea), total.meshArea);
     logInfo("Geometry check: {} flat regions, {} with area mismatch (worst {:.2f}%), {} parts off their plane", total.regionsChecked,
             total.regionsAreaMismatch, total.worstAreaError * 100.0, total.partsOffPlane);
-    logInfo("Texture placement: {} parts aligned to source UVs ({} use a mirrored image copy, {} rotated in the source)", total.texturedParts,
-            total.textureFlippedParts, total.textureSkewedParts);
+    logInfo("Texture placement: {} parts aligned to source UVs ({} use a mirrored image copy, {} only approximated: stretched "
+            "unevenly and rotated)",
+            total.texturedParts, total.textureFlippedParts, total.textureSkewedParts);
     for (auto& w : world_)
         for (auto& ps : w.geo.parts)
             if (ps.textured && ps.textureFlip) matInfo(surfaces_[static_cast<size_t>(ps.surface)].material).flipsNeeded |= static_cast<uint8_t>(1u << ps.textureFlip);
@@ -800,15 +801,21 @@ void MapConverter::processTextures() {
         Vec3 avg{0.7, 0.7, 0.7};
         double avgAlpha = 1.0;
         bool blank = false;        // mask with no information (all zero metalness)
+        bool mirror = false;       // Normal / Mask: mirrored horizontally (for world part Textures with a mirrored image)
         std::string url;
         std::filesystem::path file;
     };
     std::vector<TexJob> jobs;
     std::map<std::tuple<std::string, int, bool, int>, size_t> jobIndex;
-    struct Use { MatInfo* mat; size_t color = SIZE_MAX, normal = SIZE_MAX, rough = SIZE_MAX, metal = SIZE_MAX, emissive = SIZE_MAX; size_t flip[4] = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX}; };
+    struct Use {
+        MatInfo* mat;
+        size_t color = SIZE_MAX, normal = SIZE_MAX, rough = SIZE_MAX, metal = SIZE_MAX, emissive = SIZE_MAX;
+        size_t flip[4] = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
+        size_t mNormal = SIZE_MAX, mRough = SIZE_MAX, mMetal = SIZE_MAX, mEmissive = SIZE_MAX; // mirrored maps
+    };
     std::vector<Use> uses;
-    auto jobFor = [&](const std::string& vtex, Kind kind, bool keepAlpha, int channel, const std::string& name) {
-        auto [it, inserted] = jobIndex.try_emplace({vtex, static_cast<int>(kind), keepAlpha, channel}, jobs.size());
+    auto jobFor = [&](const std::string& vtex, Kind kind, bool keepAlpha, int channel, const std::string& name, bool mirror = false) {
+        auto [it, inserted] = jobIndex.try_emplace({vtex, static_cast<int>(kind) + (mirror ? 16 : 0), keepAlpha, channel}, jobs.size());
         if (inserted) {
             TexJob j;
             j.vtex = vtex;
@@ -816,6 +823,7 @@ void MapConverter::processTextures() {
             j.keepAlpha = keepAlpha;
             j.channel = channel;
             j.name = name;
+            j.mirror = mirror;
             jobs.push_back(std::move(j));
         }
         return it->second;
@@ -851,6 +859,15 @@ void MapConverter::processTextures() {
         if (set_.surfaceAppearance != SurfaceAppearanceMode::Off && !mi.emissiveTex.empty() && mi.emissiveStrength > 0) {
             u.emissive = jobFor(mi.emissiveTex, Kind::Mask, false, 5, base + "_emissive");
             ++emissiveMaterials;
+        }
+        // World parts whose source UVs are mirrored show a mirrored copy of the image; their maps are mirrored too
+        // (the normal map's X flips with it).
+        if (set_.partTextures() && mi.usedOnWorld && (mi.flipsNeeded & 2u)) {
+            if (u.normal != SIZE_MAX) u.mNormal = jobFor(mi.normalTex, Kind::Normal, false, -1, base + "_normal_mirror", true);
+            if (u.rough != SIZE_MAX) u.mRough = jobFor(mi.roughTex, Kind::Mask, false, mi.roughChannel, base + "_roughness_mirror", true);
+            if (u.metal != SIZE_MAX)
+                u.mMetal = mi.metalTex.empty() ? u.metal : jobFor(mi.metalTex, Kind::Mask, false, mi.metalChannel, base + "_metallic_mirror", true);
+            if (u.emissive != SIZE_MAX) u.mEmissive = jobFor(mi.emissiveTex, Kind::Mask, false, 5, base + "_emissive_mirror", true);
         }
         uses.push_back(u);
     }
@@ -917,6 +934,7 @@ void MapConverter::processTextures() {
                                      : job.kind == Kind::Normal  ? "n"
                                      : job.kind == Kind::Flipped ? std::format("{}f{}", job.keepAlpha ? "a" : "o", job.channel)
                                                                  : std::format("m{}", job.channel);
+                if (job.mirror) suffix += "h";
                 std::string key = std::format("{}_{}_{}_v2", hex64(h), maxDim, suffix);
                 auto file = texDir / utf8ToPath(key + ".png");
                 auto meta = texDir / utf8ToPath(key + ".txt");
@@ -948,9 +966,12 @@ void MapConverter::processTextures() {
                             int minV = 0, maxV = 0;
                             Image mask = extractMask(tex.decodeRaw(0, maxDim), channel, minV, maxV);
                             // Metalness that is zero everywhere adds nothing (Roblox defaults to non-metal).
-                            job.blank = (job.name.ends_with("_metallic") || job.name.ends_with("_emissive")) && maxV <= 2;
+                            job.blank = (job.name.ends_with("_metallic") || job.name.ends_with("_emissive") ||
+                                         job.name.ends_with("_metallic_mirror") || job.name.ends_with("_emissive_mirror")) &&
+                                        maxV <= 2;
                             // Flat masks only need a tiny image; identical ones share one upload.
                             if (maxV - minV <= 2) mask = constantImage((minV + maxV) / 2);
+                            else if (job.mirror) mask = mask.flippedHorizontal();
                             job.png = mask.encodePng(1); // 8-bit grayscale, Roblox's format for these maps
                             job.avg = {minV / 255.0, maxV / 255.0, 0};
                         }
@@ -959,6 +980,10 @@ void MapConverter::processTextures() {
                         if (job.kind == Kind::Flipped) {
                             if (job.channel & 1) img = img.flippedHorizontal();
                             if (job.channel & 2) img = img.flippedVertical();
+                        }
+                        if (job.kind == Kind::Normal && job.mirror) {
+                            img = img.flippedHorizontal();
+                            for (size_t k = 0; k + 3 < img.rgba.size(); k += 4) img.rgba[k] = static_cast<uint8_t>(255 - img.rgba[k]);
                         }
                         double alphaSum = 0;
                         for (size_t k = 3; k < img.rgba.size(); k += 4) {
@@ -1074,7 +1099,7 @@ void MapConverter::processTextures() {
         std::vector<int> liveUsers(jobs.size(), 0), flaggedUsers(jobs.size(), 0);
         for (auto& u : uses) {
             bool flagged = !findings[u.color].empty() && set_.contentCheck != ContentCheckMode::ReportOnly;
-            for (size_t k : {u.normal, u.rough, u.metal, u.emissive})
+            for (size_t k : {u.normal, u.rough, u.metal, u.emissive, u.mNormal, u.mRough, u.mMetal, u.mEmissive})
                 if (k != SIZE_MAX) (flagged ? flaggedUsers : liveUsers)[k]++;
         }
         for (size_t k = 0; k < jobs.size(); ++k)
@@ -1116,6 +1141,11 @@ void MapConverter::processTextures() {
             u.mat->emissiveUrl = jobs[u.emissive].url;
             u.mat->emissiveFile = jobs[u.emissive].file;
         }
+        auto mirrored = [&](size_t k) { return k != SIZE_MAX && !jobs[k].blank ? jobs[k].url : std::string(); };
+        u.mat->mirrorNormalUrl = mirrored(u.mNormal);
+        u.mat->mirrorRoughnessUrl = mirrored(u.mRough);
+        u.mat->mirrorMetalnessUrl = mirrored(u.mMetal);
+        u.mat->mirrorEmissiveUrl = mirrored(u.mEmissive);
     }
 }
 
@@ -1504,6 +1534,25 @@ void MapConverter::uploadMeshes() {
 // Place building
 // ============================================================================
 
+// PBR maps and self-illumination on a world part's Texture. All of it is stored in the place file; Roblox shows the
+// maps once Studio has built the Texture's texture pack (the plugin's Finalize Map / Apply PBR does that in a
+// published place). Until then the color image shows as usual.
+void MapConverter::applyTextureMaps(rbx::Instance& t, const MatInfo& mi, bool mirrored) {
+    const std::string& normal = mirrored ? mi.mirrorNormalUrl : mi.normalUrl;
+    const std::string& rough = mirrored ? mi.mirrorRoughnessUrl : mi.roughnessUrl;
+    const std::string& metal = mirrored ? mi.mirrorMetalnessUrl : mi.metalnessUrl;
+    const std::string& emissive = mirrored ? mi.mirrorEmissiveUrl : mi.emissiveUrl;
+    if (!normal.empty()) t.set("NormalMap", rbx::ContentId{normal});
+    if (!rough.empty()) t.set("RoughnessMap", rbx::ContentId{rough});
+    if (!metal.empty()) t.set("MetalnessMap", rbx::ContentId{metal});
+    if (!emissive.empty() && mi.emissiveStrength > 0) {
+        t.set("EmissiveMaskContent", rbx::ContentUri{emissive});
+        t.set("EmissiveStrength", static_cast<float>(mi.emissiveStrength));
+        t.set("EmissiveTint", rbx::toColor3(mi.emissiveTint.x, mi.emissiveTint.y, mi.emissiveTint.z));
+    }
+    if (!normal.empty() || !rough.empty() || !metal.empty() || !emissive.empty()) t.setAttribute("S2R_Pbr", true);
+}
+
 void MapConverter::applyPartAppearance(Instance& part, const Surface& s, bool world) {
     MatInfo& mi = matInfo(s.material);
     Vec3 color = cmul(s.tint, mi.tint);
@@ -1570,11 +1619,9 @@ Instance* MapConverter::makeMeshPart(Instance* parent, const MeshAsset& mesh, co
                 sa->set("AlphaMode", EnumValue{alpha ? enums::Alpha_Transparency : enums::Alpha_Overlay});
                 sa->set("Color", toColor3(tintClamped.x, tintClamped.y, tintClamped.z));
                 if (!mi.emissiveUrl.empty()) {
-                    // The mask is a Content property the place file writer cannot store; strength and tint are set,
-                    // and the mask is kept as an attribute.
+                    sa->set("EmissiveMaskContent", ContentUri{mi.emissiveUrl});
                     sa->set("EmissiveStrength", static_cast<float>(mi.emissiveStrength));
                     sa->set("EmissiveTint", toColor3(mi.emissiveTint.x, mi.emissiveTint.y, mi.emissiveTint.z));
-                    p->setAttribute("S2R_SA_EmissiveMask", mi.emissiveUrl);
                 }
             } else if (set_.surfaceAppearance == SurfaceAppearanceMode::StudioPlugin) {
                 // Read by the Studio plugin's "Finalize Map", which creates the SurfaceAppearances gradually.
@@ -1643,9 +1690,12 @@ void MapConverter::buildWorldInstances() {
                         // without publishing, that the Studio plugin / Cloud finalize removes once the variants render.
                         Instance* t = p->add("Texture", textured ? "Texture" : "S2R_Texture");
                         t->set("Face", EnumValue{wedge ? enums::Right : enums::Top});
+                        bool mirrored = false;
                         if (ps.textured) {
                             const std::string& flipped = mi.flipUrl[ps.textureFlip & 3];
-                            t->set("Texture", ContentId{ps.textureFlip && !flipped.empty() ? flipped : mi.imageUrl});
+                            mirrored = ps.textureFlip && !flipped.empty();
+                            t->set("Texture", ContentId{mirrored ? flipped : mi.imageUrl});
+                            if (ps.textureRotation != 0) t->set("Rotation", static_cast<float>(ps.textureRotation));
                             t->set("StudsPerTileU", static_cast<float>(ps.studsPerTileU));
                             t->set("StudsPerTileV", static_cast<float>(ps.studsPerTileV));
                             t->set("OffsetStudsU", static_cast<float>(ps.offsetU));
@@ -1660,6 +1710,7 @@ void MapConverter::buildWorldInstances() {
                         t->set("Color3", toColor3(std::min(c.x, 1.0), std::min(c.y, 1.0), std::min(c.z, 1.0)));
                         Vec3 avg = cmul(c, mi.avgColor); // shows on the thin edges and before the image loads
                         p->set("Color3uint8", toColor3u8(avg.x, avg.y, avg.z));
+                        if (textured && set_.surfaceAppearance != SurfaceAppearanceMode::Off) applyTextureMaps(*t, mi, mirrored);
                     }
                     if (mi.alphaTest && !mi.imageUrl.empty()) {
                         p->set("Transparency", 1.0f);

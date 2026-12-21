@@ -22,9 +22,10 @@ struct PartSpec {
     bool solid = false; // came from a closed box/prism (not a thin slab)
     // Texture placement on the visible face (slab: Top, wedge: Right) reproducing the source UVs.
     bool textured = false;
-    bool textureSkewed = false; // source UVs rotated against the face axes (a Texture cannot rotate)
-    uint8_t textureFlip = 0;    // 1 = image mirrored horizontally, 2 = vertically (mirrored source UVs)
+    bool textureSkewed = false; // stretched differently in U and V *and* rotated: only approximated
+    uint8_t textureFlip = 0;    // 1 = image mirrored horizontally (mirrored source UVs)
     double studsPerTileU = 0, studsPerTileV = 0, offsetU = 0, offsetV = 0;
+    double textureRotation = 0; // Texture.Rotation, degrees
 };
 
 struct MeshFallback {
@@ -67,5 +68,8 @@ GeoResult buildParts(const std::vector<GeoTriangle>& triangles, const GeoSetting
 PartSpec makeWedge(const Vec3& r, const Vec3& p, const Vec3& q, const Vec3& normal, double thickness, int surface);
 // Constructs a slab whose top face is the rectangle (corner o, edges u and v) facing `normal`.
 PartSpec makeSlab(const Vec3& o, const Vec3& u, const Vec3& v, const Vec3& normal, double thickness, int surface);
+
+// Dev: places a texture on `ps` for the source mapping uv(p) = (u0 + gu.(p - origin), v0 + gv.(p - origin)).
+void placeTextureForTest(PartSpec& ps, const Vec3& origin, const Vec3& gu, const Vec3& gv, double u0, double v0);
 
 } // namespace s2r

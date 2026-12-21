@@ -13,8 +13,8 @@
 ---
 
 Converts Source 2 maps (Half-Life: Alyx, Counter-Strike 2, ...) into Roblox places. Map geometry becomes Parts with
-textures lined up like in the original, props become MeshParts with PBR materials (including glowing,
-self-illuminated surfaces such as lamps and screens), and lighting, the sky, fog, post-processing and
+textures lined up (and rotated) like in the original, props become MeshParts, and both get PBR materials (normal,
+roughness and metalness maps, and the glow of self-illuminated surfaces such as lamps and screens). Lighting, the sky, fog, post-processing and
 soundscapes are carried over. Textures, meshes and sounds are uploaded to your Roblox account through Roblox Open
 Cloud, each asset only once.
 
@@ -68,7 +68,8 @@ Unzip it somewhere you can write to (for example Documents), not into Program Fi
 - **Data folder** (Settings > Output): caches, the upload history, converted maps and flagged images. By default
   this is `S2R_Data` next to the exe. The texture cache can grow to several GB, so pick a big drive. Restart after
   changing it; **Copy the current data there first** keeps your upload history so nothing is uploaded twice.
-- **World surfaces** (Settings > Appearance): **Textures on each part** (default) works in any place right away;
+- **World surfaces** (Settings > Appearance): **Textures on each part** (default) works in any place right away (their
+  PBR maps and glow show once **Finalize Map** has built the texture packs in a published place);
   **MaterialVariants** only render in a published place after Studio builds their texture packs; **Average texture
   colors** gives each part one plain colour.
 - **Content check** (Settings): hold flagged images back (default), blur them, or only list them.

@@ -97,39 +97,54 @@ bool sameUvMapping(const UvMap& a, const UvMap& b) {
     return std::abs(du - std::round(du)) < 0.01 && std::abs(dv - std::round(dv)) < 0.01;
 }
 
-// Texture placement measured in Studio: on a part's Top face the image starts at the (+X, +Z) corner and runs toward
-// -X (U) and -Z (V); on the Right (+X) face it starts at the (+Y, +Z) corner and runs toward -Z (U) and -Y (V).
-// u_roblox = (s + OffsetStudsU) / StudsPerTileU along the U axis, likewise for V.
+// Texture placement measured in Studio (with Texture.Rotation, 2026-12-21). On a part's Top face the image starts at the
+// (+X, +Z) corner and runs toward -X (U) and -Z (V); on a wedge's Right (+X) face it starts at the (+Y, +Z) corner and
+// runs toward -Z (U) and -Y (V). With (s, t) measured from that corner along U and V and m the face's center, Roblox maps
+//   uv = c + R(-Rotation) * diag(1 / StudsPerTileU, 1 / StudsPerTileV) * ((s, t) - m),
+//   c  = ((m.s + OffsetStudsU) / StudsPerTileU, (m.t + OffsetStudsV) / StudsPerTileV),   R(a) = [[cos a, -sin a], [sin a, cos a]]
+// (it scales before it rotates, around the face's center). So any source mapping with the same texel density along U
+// and V is reproduced exactly, rotated ones included; a mirrored one uses a horizontally flipped copy of the image.
+// Mappings stretched differently along U and V *and* rotated against the face are approximated (textureSkewed).
 bool placeTexture(PartSpec& ps, const UvMap& m) {
     if (!m.valid) return false;
     Vec3 X = ps.cframe.r.column(0), Y = ps.cframe.r.column(1), Z = ps.cframe.r.column(2);
-    Vec3 origin, axisU, axisV;
+    Vec3 origin = ps.cframe.p + X * (ps.size.x / 2) + Y * (ps.size.y / 2) + Z * (ps.size.z / 2);
+    Vec3 axisU, axisV;
+    double extU, extV;
     if (ps.kind == PartSpec::Kind::Wedge) {
-        origin = ps.cframe.p + X * (ps.size.x / 2) + Y * (ps.size.y / 2) + Z * (ps.size.z / 2);
-        axisU = -Z;
-        axisV = -Y;
+        axisU = -Z, axisV = -Y, extU = ps.size.z, extV = ps.size.y;
     } else {
-        origin = ps.cframe.p + X * (ps.size.x / 2) + Y * (ps.size.y / 2) + Z * (ps.size.z / 2);
-        axisU = -X;
-        axisV = -Z;
+        axisU = -X, axisV = -Z, extU = ps.size.x, extV = ps.size.z;
     }
-    double a = dot(m.gu, axisU), c = dot(m.gv, axisV);
-    if (std::abs(a) < 1e-6 || std::abs(c) < 1e-6) return false;
-    ps.studsPerTileU = std::clamp(1.0 / std::abs(a), 0.01, 10000.0);
-    ps.studsPerTileV = std::clamp(1.0 / std::abs(c), 0.01, 10000.0);
+    // Derivatives of the source (u, v) along (s, t).
+    double a = dot(m.gu, axisU), b = dot(m.gu, axisV), c = dot(m.gv, axisU), d = dot(m.gv, axisV);
+    double det = a * d - b * c;
+    if (std::abs(det) < 1e-12) return false;
+    bool flip = det < 0; // mirrored: sample a horizontally flipped image, u' = -u
+    if (flip) a = -a, b = -b;
+    // Closest rotation (polar decomposition A = R(phi) P); P's diagonal gives the tile sizes.
+    double phi = std::atan2(c - b, a + d);
+    double cs = std::cos(phi), sn = std::sin(phi);
+    double p11 = cs * a + sn * c, p12 = cs * b + sn * d, p21 = -sn * a + cs * c, p22 = -sn * b + cs * d;
+    if (p11 <= 1e-9 || p22 <= 1e-9) return false;
+    ps.studsPerTileU = std::clamp(1.0 / p11, 0.01, 10000.0);
+    ps.studsPerTileV = std::clamp(1.0 / p22, 0.01, 10000.0);
+    double rot = -phi * 180.0 / kPi;
+    rot = std::fmod(rot + 360.0, 360.0);
+    if (rot > 359.995) rot = 0;
+    ps.textureRotation = std::abs(rot) < 0.005 ? 0.0 : rot;
+    // Offsets from the source UV at the face's center.
+    Vec3 center = origin + axisU * (extU / 2) + axisV * (extV / 2);
+    double uc = m.u(center) * (flip ? -1.0 : 1.0), vc = m.v(center);
     auto wrap = [](double x, double period) {
         double r = std::fmod(x, period);
         return r < 0 ? r + period : r;
     };
-    // Mirrored source UVs use a mirrored copy of the image (a Texture cannot mirror): with the image flipped,
-    // u' = 1 - u, so the offset changes sign.
-    ps.textureFlip = static_cast<uint8_t>((a < 0 ? 1 : 0) | (c < 0 ? 2 : 0));
-    ps.offsetU = wrap((a < 0 ? -1.0 : 1.0) * m.u(origin) * ps.studsPerTileU, ps.studsPerTileU);
-    ps.offsetV = wrap((c < 0 ? -1.0 : 1.0) * m.v(origin) * ps.studsPerTileV, ps.studsPerTileV);
+    ps.offsetU = wrap(uc * ps.studsPerTileU - extU / 2, ps.studsPerTileU);
+    ps.offsetV = wrap(vc * ps.studsPerTileV - extV / 2, ps.studsPerTileV);
+    ps.textureFlip = flip ? 1 : 0;
     ps.textured = true;
-    // Skewed when the source U/V axes are rotated against the face axes (a rotation a Texture cannot express).
-    double b = dot(m.gu, axisV), d = dot(m.gv, axisU);
-    ps.textureSkewed = std::abs(b) > 0.05 * std::abs(a) || std::abs(d) > 0.05 * std::abs(c);
+    ps.textureSkewed = std::abs(p12) > 0.05 * std::min(p11, p22) || std::abs(p21) > 0.05 * std::min(p11, p22);
     return ps.textureSkewed;
 }
 
@@ -735,6 +750,17 @@ private:
 };
 
 } // namespace
+
+void placeTextureForTest(PartSpec& ps, const Vec3& origin, const Vec3& gu, const Vec3& gv, double u0, double v0) {
+    UvMap m;
+    m.valid = true;
+    m.origin = origin;
+    m.gu = gu;
+    m.gv = gv;
+    m.u0 = u0;
+    m.v0 = v0;
+    placeTexture(ps, m);
+}
 
 GeoResult buildParts(const std::vector<GeoTriangle>& triangles, const GeoSettings& settings) {
     GeoResult out;

@@ -20,7 +20,7 @@ local Lighting = game:GetService("Lighting")
 local toolbar = plugin:CreateToolbar("Source2ToRoblox")
 local finalizeButton = toolbar:CreateButton("Finalize Map", "Build unions, resolve meshes, fix collisions and align the sun", "rbxassetid://4458901886")
 local unionButton = toolbar:CreateButton("Build Unions", "Union the converted part groups (S2R_Union)", "rbxassetid://4458901886")
-local pbrButton = toolbar:CreateButton("Apply PBR", "Build MaterialVariant and SurfaceAppearance texture packs (published places only)", "rbxassetid://4458901886")
+local pbrButton = toolbar:CreateButton("Apply PBR", "Build the texture packs for PBR maps on MaterialVariants, SurfaceAppearances and Textures (published places only)", "rbxassetid://4458901886")
 finalizeButton.ClickableWhenViewportHidden = true
 unionButton.ClickableWhenViewportHidden = true
 pbrButton.ClickableWhenViewportHidden = true
@@ -329,12 +329,50 @@ local function collectPackJobs()
 			end,
 		})
 	end
+	-- World part Textures with PBR maps or a glow mask (all stored in the place file): changing one of them makes
+	-- Studio build the Texture's pack. Identical Textures are changed together so they share one pack.
+	local texGroups, texOrder = {}, {}
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("Texture") and d:GetAttribute("S2R_Pbr") then
+			local key = table.concat({ d.Texture, d.NormalMap, d.RoughnessMap, d.MetalnessMap, d.EmissiveMaskContent.Uri or "" }, "|")
+			if not texGroups[key] then
+				texGroups[key] = {}
+				table.insert(texOrder, key)
+			end
+			table.insert(texGroups[key], d)
+		end
+	end
+	for _, key in ipairs(texOrder) do
+		local textures = texGroups[key]
+		local first = textures[1]
+		local prop = (first.NormalMap ~= "" and "NormalMap") or (first.RoughnessMap ~= "" and "RoughnessMap")
+			or (first.MetalnessMap ~= "" and "MetalnessMap") or "EmissiveMaskContent"
+		table.insert(jobs, {
+			name = (first.Parent and first.Parent.Name or "Texture") .. " texture",
+			run = function()
+				local value = first[prop]
+				local cleared = prop == "EmissiveMaskContent" and Content.none or ""
+				for _, t in ipairs(textures) do
+					if t.Parent then
+						t[prop] = cleared
+					end
+				end
+				task.wait(0.25)
+				for _, t in ipairs(textures) do
+					if t.Parent then
+						t[prop] = value
+					end
+				end
+			end,
+			reset = function() end,
+		})
+	end
 	return jobs
 end
 
 local function buildTexturePacks()
 	if game.PlaceId == 0 then
-		warn("[S2R] Texture packs (MaterialVariant and SurfaceAppearance textures) only load in a published place. "
+		warn("[S2R] Texture packs (PBR maps of MaterialVariants, SurfaceAppearances and Textures) only load in a published place. "
 			.. "Publish this place first (File > Publish to Roblox), then press Finalize Map or Apply PBR again.")
 		return
 	end

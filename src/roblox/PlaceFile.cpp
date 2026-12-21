@@ -23,7 +23,7 @@ namespace {
 enum TypeId : uint8_t {
     T_String = 0x01, T_Bool = 0x02, T_Int = 0x03, T_Float = 0x04, T_Double = 0x05, T_Color3 = 0x0C, T_Vector3 = 0x0E,
     T_CFrame = 0x10, T_Enum = 0x12, T_Ref = 0x13, T_NumberSequence = 0x15, T_ColorSequence = 0x16, T_NumberRange = 0x17,
-    T_Color3u8 = 0x1A, T_Int64 = 0x1B,
+    T_Color3u8 = 0x1A, T_Int64 = 0x1B, T_Content = 0x22,
 };
 
 uint8_t typeIdOf(const Value& v) {
@@ -44,6 +44,7 @@ uint8_t typeIdOf(const Value& v) {
     case 15: return T_NumberSequence;
     case 16: return T_ColorSequence;
     case 17: return T_Ref;
+    case 18: return T_Content;
     default: return T_String;
     }
 }
@@ -142,6 +143,7 @@ Value defaultFor(uint8_t type) {
     case T_NumberSequence: return NumberSequence{{{0, 0, 0}, {1, 0, 0}}};
     case T_ColorSequence: return ColorSequence{{{0, Color3{}}, {1, Color3{}}}};
     case T_Ref: return Ref{};
+    case T_Content: return ContentUri{};
     default: return std::string();
     }
 }
@@ -312,6 +314,23 @@ std::vector<uint8_t> writeBinary(const Instance& root) {
             case T_NumberRange:
                 for (auto& v : vals) { p.f32(std::get<NumberRange>(v).min); p.f32(std::get<NumberRange>(v).max); }
                 break;
+            case T_Content: {
+                // Layout read back from Studio's own serializer: the source types (0 none, 1 URI, 2 object) as
+                // interleaved ints, then the URIs, then the (here empty) object and external object lists.
+                std::vector<int32_t> source;
+                std::vector<const std::string*> uris;
+                for (auto& v : vals) {
+                    const std::string& u = std::get<ContentUri>(v).uri;
+                    source.push_back(u.empty() ? 0 : 1);
+                    if (!u.empty()) uris.push_back(&u);
+                }
+                p.ints(source);
+                p.u32(static_cast<uint32_t>(uris.size()));
+                for (auto* u : uris) p.str(*u);
+                p.u32(0);
+                p.u32(0);
+                break;
+            }
             case T_NumberSequence:
                 for (auto& v : vals) {
                     auto& s = std::get<NumberSequence>(v);
@@ -414,6 +433,9 @@ void xmlProp(std::string& o, const std::string& name, const Value& v, const std:
             else if constexpr (std::is_same_v<T, ContentId>) {
                 if (x.url.empty()) o += std::format("<Content name=\"{}\"><null></null></Content>", n);
                 else o += std::format("<Content name=\"{}\"><url>{}</url></Content>", n, xmlEscape(x.url));
+            } else if constexpr (std::is_same_v<T, ContentUri>) {
+                if (x.uri.empty()) o += std::format("<Content name=\"{}\"><null></null></Content>", n);
+                else o += std::format("<Content name=\"{}\"><uri>{}</uri></Content>", n, xmlEscape(x.uri));
             } else if constexpr (std::is_same_v<T, ProtectedString>)
                 o += std::format("<ProtectedString name=\"{}\">{}</ProtectedString>", n, cdata(x.text));
             else if constexpr (std::is_same_v<T, BinaryString>)

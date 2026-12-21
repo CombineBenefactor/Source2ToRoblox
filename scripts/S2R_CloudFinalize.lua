@@ -354,6 +354,53 @@ function S2R.pbr(seconds)
 		end
 		task.wait(0.25)
 	end
+	-- World part Textures carry their PBR maps and glow mask in the place file; changing one of them asks Roblox to
+	-- build the Texture's pack. Identical Textures are changed together so they share one pack. (Best effort: not yet
+	-- verified outside Studio.)
+	local texGroups, texOrder = {}, {}
+	if root then
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("Texture") and d:GetAttribute("S2R_Pbr") and not d:GetAttribute("S2R_PbrDone") then
+				local key = table.concat({ d.Texture, d.NormalMap, d.RoughnessMap, d.MetalnessMap, d.EmissiveMaskContent.Uri or "" }, "|")
+				if not texGroups[key] then
+					texGroups[key] = {}
+					table.insert(texOrder, key)
+				end
+				table.insert(texGroups[key], d)
+			end
+		end
+	end
+	for _, key in ipairs(texOrder) do
+		local textures = texGroups[key]
+		if not more() then
+			remaining += #textures
+			continue
+		end
+		local first = textures[1]
+		local prop = (first.NormalMap ~= "" and "NormalMap") or (first.RoughnessMap ~= "" and "RoughnessMap")
+			or (first.MetalnessMap ~= "" and "MetalnessMap") or "EmissiveMaskContent"
+		local ok, err = pcall(function()
+			local value = first[prop]
+			local cleared = prop == "EmissiveMaskContent" and Content.none or ""
+			for _, t in ipairs(textures) do
+				t[prop] = cleared
+			end
+			task.wait(0.25)
+			for _, t in ipairs(textures) do
+				t[prop] = value
+				t:SetAttribute("S2R_PbrDone", true)
+			end
+		end)
+		if ok then
+			created += 1
+		else
+			failed += 1
+			lastError = tostring(err)
+			for _, t in ipairs(textures) do
+				t:SetAttribute("S2R_PbrDone", true)
+			end
+		end
+	end
 	return { done = remaining == 0, created = created, failed = failed, remaining = remaining, lastError = lastError }
 end
 

@@ -107,6 +107,8 @@ struct MatInfo {
     std::string roughnessUrl, metalnessUrl;
     uint8_t flipsNeeded = 0;          // bit (1 << flip) for mirrored image copies used by world part Textures
     std::string flipUrl[4];           // [flip] -> mirrored copy of the color image (index 0 unused)
+    // Horizontally mirrored copies of the maps, for world part Textures that use flipUrl[1].
+    std::string mirrorNormalUrl, mirrorRoughnessUrl, mirrorMetalnessUrl, mirrorEmissiveUrl;
     std::filesystem::path roughnessFile, metalnessFile;
     // Self-illumination (F_SELF_ILLUM with a g_tSelfIllumMask) -> SurfaceAppearance emission on MeshParts.
     std::string emissiveTex;          // mask texture (read as channel 5: the brightest of R, G, B)
@@ -240,6 +242,7 @@ private:
     const std::vector<ModelPiece>& pieces(const std::string& model, int skin, bool mirror, const std::vector<int>& drawCalls = {});
     std::string addMesh(GlbMesh mesh, const Vec3& size);
     void applyPartAppearance(rbx::Instance& part, const Surface& s, bool world);
+    void applyTextureMaps(rbx::Instance& texture, const MatInfo& mi, bool mirrored);
     rbx::Instance* makeMeshPart(rbx::Instance* parent, const MeshAsset& mesh, const CFrame& cf, const Vec3& size,
                                 const std::string& material, const Vec3& tint, bool collide, uint32_t fidelity, const std::string& name);
 
