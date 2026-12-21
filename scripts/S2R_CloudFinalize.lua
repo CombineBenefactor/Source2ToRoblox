@@ -274,6 +274,9 @@ function S2R.pbr(seconds)
 					tostring(d:GetAttribute("S2R_SA_MetalnessMap")),
 					tostring(d:GetAttribute("S2R_SA_AlphaMode")),
 					tostring(d:GetAttribute("S2R_SA_Color")),
+					tostring(d:GetAttribute("S2R_SA_EmissiveMask")),
+					tostring(d:GetAttribute("S2R_SA_EmissiveStrength")),
+					tostring(d:GetAttribute("S2R_SA_EmissiveTint")),
 				}, "|")
 				if not groups[key] then
 					groups[key] = {}
@@ -292,7 +295,7 @@ function S2R.pbr(seconds)
 		end
 		local first = parts[1]
 		local maps = { ColorMap = contentOf(first:GetAttribute("S2R_SA_ColorMap")) }
-		for _, name in ipairs({ "NormalMap", "RoughnessMap", "MetalnessMap" }) do
+		for _, name in ipairs({ "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMask" }) do
 			local v = first:GetAttribute("S2R_SA_" .. name)
 			if v and v ~= "" then
 				maps[name] = contentOf(v)
@@ -312,6 +315,16 @@ function S2R.pbr(seconds)
 			if typeof(tint) == "Color3" then
 				pcall(function()
 					sa.Color = tint
+				end)
+			end
+			-- Self-illumination: the mask went into CreateSurfaceAppearanceAsync; strength and tint are set here.
+			if maps.EmissiveMask then
+				pcall(function()
+					sa.EmissiveStrength = first:GetAttribute("S2R_SA_EmissiveStrength") or 1
+					local emissiveTint = first:GetAttribute("S2R_SA_EmissiveTint")
+					if typeof(emissiveTint) == "Color3" then
+						sa.EmissiveTint = emissiveTint
+					end
 				end)
 			end
 			for _, part in ipairs(parts) do

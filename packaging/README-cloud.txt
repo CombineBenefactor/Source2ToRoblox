@@ -30,7 +30,8 @@ Setup
 Converting
 - Maps & Queue: pick a game, select maps, "Add to queue", press Start.
   For each map: textures, meshes and sky are uploaded (each asset only once), the place is published,
-  then a Roblox-hosted edit server builds mesh collisions, SurfaceAppearances (PBR) and the sun, and
+  then a Roblox-hosted edit server builds mesh collisions, SurfaceAppearances (PBR, including the glow
+  of self-illuminated surfaces) and the sun, and
   saves the place. A .rbxl copy is also written to the data folder's "output" folder.
 - Keep the place closed in Studio while maps convert. An open Team Create session would hold the old
   version.

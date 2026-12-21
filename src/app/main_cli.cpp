@@ -35,6 +35,7 @@
 #include <condition_variable>
 #include <iostream>
 #include <mutex>
+#include <array>
 #include <atomic>
 #include <thread>
 
@@ -74,6 +75,23 @@ static int mapInfo(const std::string& gameRoot, const std::string& mod, const st
     std::map<std::string, int> classes;
     for (auto& e : data->entities) classes[e.classname()]++;
     for (auto& [k, v] : classes) std::cout << v << "  " << k << "\n";
+    // Scene objects by model path pattern (digits as #), with the flags seen: tells world meshes from baked props.
+    std::map<std::string, std::pair<int, std::set<int64_t>>> patterns;
+    for (auto& so : data->sceneObjects) {
+        std::string m = toLower(so.model), pat;
+        if (!startsWith(m, "maps/")) pat = "models/... (" + m.substr(0, m.find('/', 7) == std::string::npos ? m.size() : m.find('/', 7)) + ")";
+        else
+            for (char c : m) pat += std::isdigit(static_cast<unsigned char>(c)) ? '#' : c;
+        auto& e = patterns[pat];
+        ++e.first;
+        e.second.insert(so.flags);
+    }
+    std::cout << "== scene objects by model pattern (count, flags)\n";
+    for (auto& [k, v] : patterns) {
+        std::string flags;
+        for (auto f : v.second) flags += std::format("{}{:#x}", flags.empty() ? "" : " ", f);
+        std::cout << std::format("{:6}  {}   [{}]\n", v.first, k, flags);
+    }
     size_t tris = 0, models = 0;
     std::map<std::string, int> uniq;
     for (auto& so : data->sceneObjects) uniq[so.model]++;
@@ -86,6 +104,39 @@ static int mapInfo(const std::string& gameRoot, const std::string& mod, const st
         }
     }
     auto t1 = std::chrono::steady_clock::now();
+    // Triangles by material origin: materials from model folders (props baked into the world) vs world materials,
+    // per world-node model kind.
+    {
+        std::map<std::string, std::array<size_t, 2>> byKind; // kind -> {world tris, prop-material tris}
+        std::map<std::string, size_t> propMats, worldMats;
+        for (auto& [m, n] : uniq) {
+            auto mi = loadModel(fsys, m);
+            if (!mi) continue;
+            std::string lm = toLower(m);
+            std::string kind = lm.find("_agg_merge_") != std::string::npos ? "agg_merge" : lm.find("_agg_prop_") != std::string::npos ? "agg_prop"
+                             : lm.find("mesh_overlay") != std::string::npos ? "overlay" : lm.find("_mt_") != std::string::npos ? "mt_(material)"
+                             : lm.find("mesh_mat") != std::string::npos ? "mesh_mat" : startsWith(lm, "maps/") ? "other maps/" : "models/";
+            for (auto& mesh : mi->meshes)
+                for (auto& sm : mesh.subMeshes) {
+                    std::string mat = toLower(sm.material);
+                    bool fromModel = mat.find("/models/") != std::string::npos || startsWith(mat, "models/");
+                    size_t t = sm.triangleCount() * n;
+                    byKind[kind][fromModel ? 1 : 0] += t;
+                    (fromModel ? propMats : worldMats)[mat] += t;
+                }
+        }
+        std::cout << "== triangles by world-node kind: world materials / model materials\n";
+        for (auto& [k, v] : byKind) std::cout << std::format("  {:16} {:>9} / {:>9}\n", k, v[0], v[1]);
+        auto top = [](const std::map<std::string, size_t>& m, const char* what) {
+            std::vector<std::pair<size_t, std::string>> v;
+            for (auto& [k, c] : m) v.push_back({c, k});
+            std::sort(v.rbegin(), v.rend());
+            std::cout << "== top " << what << "\n";
+            for (size_t i = 0; i < v.size() && i < 8; ++i) std::cout << std::format("  {:>8}  {}\n", v[i].first, v[i].second);
+        };
+        top(propMats, "model-folder materials");
+        top(worldMats, "world materials");
+    }
     std::cout << "unique models " << uniq.size() << " loaded " << models << " total tris " << tris << " in "
               << std::chrono::duration<double>(t1 - t0).count() << "s\n";
     // decode a few textures
@@ -191,6 +242,36 @@ static int selfTestCommand() {
 }
 
 // Dev tool: shader / texture slot statistics for every material a map uses.
+// Dev: every self-illuminated material of a map, with its self-illum textures and parameters.
+static int selfIllumCommand(const std::string& gameRoot, const std::string& mod, const std::string& map, const std::string& mapVpk) {
+    GameFileSystem fsys;
+    if (!mapVpk.empty()) fsys.mountVpk(utf8ToPath(mapVpk));
+    fsys.mountGame(utf8ToPath(gameRoot), mod);
+    auto data = loadMap(fsys, map);
+    if (!data) return 1;
+    std::set<std::string> modelPaths, matPaths;
+    for (auto& so : data->sceneObjects) modelPaths.insert(normalizeResourcePath(so.model));
+    for (auto& e : data->entities)
+        if (!e.get("model").empty()) modelPaths.insert(normalizeResourcePath(e.get("model")));
+    for (auto& mp : modelPaths)
+        if (auto m = loadModel(fsys, mp))
+            for (auto& mesh : m->meshes)
+                for (auto& sm : mesh.subMeshes) matPaths.insert(normalizeResourcePath(sm.material));
+    for (auto& mp : matPaths) {
+        auto mat = loadMaterial(fsys, mp);
+        if (!mat || !mat->selfIllum()) continue;
+        std::cout << mp << "  [" << mat->shader << "]\n";
+        auto illum = [](const std::string& k) { return toLower(k).find("illum") != std::string::npos || toLower(k).find("emiss") != std::string::npos; };
+        for (auto& [k, v] : mat->textures)
+            if (illum(k) || k == "g_tColor") std::cout << "    " << k << " = " << v << "\n";
+        for (auto& [k, v] : mat->floats)
+            if (illum(k)) std::cout << std::format("    {} = {}\n", k, v);
+        for (auto& [k, v] : mat->vectors)
+            if (illum(k)) std::cout << std::format("    {} = {} {} {} {}\n", k, v.x, v.y, v.z, v.w);
+    }
+    return 0;
+}
+
 static int materialsCommand(const std::string& gameRoot, const std::string& mod, const std::string& map, const std::string& mapVpk) {
     GameFileSystem fsys;
     if (!mapVpk.empty()) fsys.mountVpk(utf8ToPath(mapVpk));
@@ -846,6 +927,7 @@ int main(int argc, char** argv) {
         }
         if (cmd == "meshinfo" && argc >= 6) return meshInfoCommand(argv[2], argv[3], argv[4], argv[5]);
         if (cmd == "materials" && argc >= 5) return materialsCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
+        if (cmd == "selfillum" && argc >= 5) return selfIllumCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "events" && argc >= 5) return eventsCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "tex" && argc >= 5) return dumpTexture(argv[2], argv[3], argv[4]);
         if (cmd == "ents" && argc >= 6) return dumpEntities(argv[2], argv[3], argv[4], argv[5]);

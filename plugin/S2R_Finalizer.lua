@@ -242,6 +242,9 @@ local function appearanceKey(part)
 		tostring(part:GetAttribute("S2R_SA_MetalnessMap")),
 		tostring(part:GetAttribute("S2R_SA_AlphaMode")),
 		tostring(part:GetAttribute("S2R_SA_Color")),
+		tostring(part:GetAttribute("S2R_SA_EmissiveMask")),
+		tostring(part:GetAttribute("S2R_SA_EmissiveStrength")),
+		tostring(part:GetAttribute("S2R_SA_EmissiveTint")),
 	}, "|")
 end
 
@@ -259,6 +262,18 @@ local function makeAppearance(part)
 	if typeof(tint) == "Color3" then
 		pcall(function()
 			sa.Color = tint
+		end)
+	end
+	-- Self-illumination (Source 2 F_SELF_ILLUM): grayscale mask, tint and strength.
+	local emissive = part:GetAttribute("S2R_SA_EmissiveMask")
+	if emissive and emissive ~= "" then
+		pcall(function()
+			sa.EmissiveMaskContent = Content.fromUri(emissive)
+			sa.EmissiveStrength = part:GetAttribute("S2R_SA_EmissiveStrength") or 1
+			local emissiveTint = part:GetAttribute("S2R_SA_EmissiveTint")
+			if typeof(emissiveTint) == "Color3" then
+				sa.EmissiveTint = emissiveTint
+			end
 		end)
 	end
 	sa.Parent = part

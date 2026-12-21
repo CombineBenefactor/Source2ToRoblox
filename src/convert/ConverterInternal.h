@@ -108,6 +108,12 @@ struct MatInfo {
     uint8_t flipsNeeded = 0;          // bit (1 << flip) for mirrored image copies used by world part Textures
     std::string flipUrl[4];           // [flip] -> mirrored copy of the color image (index 0 unused)
     std::filesystem::path roughnessFile, metalnessFile;
+    // Self-illumination (F_SELF_ILLUM with a g_tSelfIllumMask) -> SurfaceAppearance emission on MeshParts.
+    std::string emissiveTex;          // mask texture (read as channel 5: the brightest of R, G, B)
+    Vec3 emissiveTint{1, 1, 1};       // g_vSelfIllumTint
+    double emissiveStrength = 0;      // g_flSelfIllumScale * 2^g_flSelfIllumBrightness (stops), capped
+    std::string emissiveUrl;
+    std::filesystem::path emissiveFile;
     // world usage
     bool usedOnWorld = false;
     bool usedOnProps = false;

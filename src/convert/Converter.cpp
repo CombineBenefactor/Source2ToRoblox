@@ -101,9 +101,18 @@ const std::string kMeshCachePrefix = "mesh2:";
 
 bool isWorldModel(const std::string& path) { return startsWith(path, "maps/"); }
 
-// Props that the map compiler merged into one model per prop type (CS2 "agg_merge" aggregates). They are real
-// meshes, so they become MeshParts like other props.
-bool isMergedPropModel(const std::string& path) { return path.find("_agg_merge_") != std::string::npos; }
+
+// Materials from model folders ("materials/models/...", "models/...") belong to props. Compiled maps bake static props
+// into the world-node models next to the world geometry (Alyx merges per material, CS2 into "agg_merge" models), so
+// this is how their draw calls are told apart: those become MeshParts like other props, the rest Parts.
+// CS2 merges both props and world surfaces into "agg_merge" models. They stay MeshParts as a whole (as before): as
+// Parts, two thirds of Mirage's walls would get textures turned against the source (a Texture cannot rotate).
+bool isMergedModel(const std::string& path) { return path.find("_agg_merge_") != std::string::npos; }
+
+bool isModelMaterial(const std::string& matPath) {
+    std::string m = toLower(matPath);
+    return startsWith(m, "models/") || m.find("/models/") != std::string::npos;
+}
 
 bool isPropEntity(const std::string& cls) {
     if (cls == "prop_handpose" || cls == "prop_hlvr_holoprojector") return false;
@@ -366,6 +375,25 @@ MatInfo& MapConverter::matInfo(const std::string& rawPath) {
     mi.alphaTest = mat->alphaTest();
     mi.additive = mat->additive();
     mi.selfIllum = mat->selfIllum();
+    // Self-illumination: Source 2 adds albedo * mask * tint * scale * 2^brightness (brightness is in exposure stops;
+    // g_flSelfIllumAlbedoFactor is 1 in every Alyx / CS2 material checked). Roblox adds mask * EmissiveTint *
+    // EmissiveStrength to the lighting before multiplying by the color map, which is the same shape. The strength is
+    // capped so bright lamps and holograms glow instead of clipping to flat white.
+    if (mi.selfIllum) {
+        auto mask = mat->textures.find("g_tSelfIllumMask");
+        if (mask != mat->textures.end() && !mask->second.empty() && !isDefaultTexture(mask->second)) {
+            auto num = [&](const char* k, double d) {
+                auto f = mat->floats.find(k);
+                return f == mat->floats.end() ? d : f->second;
+            };
+            constexpr double kMaxEmissiveStrength = 10.0;
+            double strength = num("g_flSelfIllumScale", 1.0) * std::exp2(std::clamp(num("g_flSelfIllumBrightness", 0.0), -10.0, 10.0));
+            mi.emissiveStrength = std::clamp(strength, 0.0, kMaxEmissiveStrength);
+            mi.emissiveTex = normalizeResourcePath(mask->second);
+            if (auto t = mat->vectors.find("g_vSelfIllumTint"); t != mat->vectors.end())
+                mi.emissiveTint = {std::clamp(t->second.x, 0.0, 1.0), std::clamp(t->second.y, 0.0, 1.0), std::clamp(t->second.z, 0.0, 1.0)};
+        }
+    }
     mi.opacity = mat->opacity();
     mi.surfaceProp = mat->surfaceProperty();
     mi.colorTex = normalizeResourcePath(mat->colorTexture());
@@ -530,6 +558,20 @@ void MapConverter::loadModels() {
 }
 
 void MapConverter::collectWorld() {
+    // Draw calls of a model (within `only`, if given) with world materials, and with model-folder materials.
+    auto splitDrawCalls = [](const ModelInfo& model, int skin, const std::vector<int>& only) {
+        std::pair<std::vector<int>, std::vector<int>> out;
+        int callIndex = -1;
+        for (auto& mesh : model.meshes)
+            for (auto& sm : mesh.subMeshes) {
+                ++callIndex;
+                if (!only.empty() && std::find(only.begin(), only.end(), callIndex) == only.end()) continue;
+                std::string matPath = normalizeResourcePath(model.remapMaterial(sm.material, skin));
+                (isModelMaterial(matPath) ? out.second : out.first).push_back(callIndex);
+            }
+        return out;
+    };
+    size_t bakedPropObjects = 0;
     auto addWorld = [&](const std::string& name, const ModelInfo& model, const Affine& xf, const Vec3& tint, int skin,
                         const std::vector<int>& drawCalls) {
         WorldObject obj;
@@ -580,16 +622,31 @@ void MapConverter::collectWorld() {
         if (it == models_.end() || !it->second) continue;
         const ModelInfo& model = *it->second;
         int skin = model.skinIndex(so.skin);
-        if (isWorldModel(path) && !isMergedPropModel(path)) {
-            addWorld(baseName(path), model, so.transform, {so.tint.x, so.tint.y, so.tint.z}, skin, so.drawCalls);
+        if (isWorldModel(path)) {
+            // World node: world geometry (Parts) and baked static props (MeshParts), told apart by material.
+            auto [worldCalls, propCalls] = splitDrawCalls(model, skin, so.drawCalls);
+            if (isMergedModel(path)) { // CS2 merged props and surfaces: all MeshParts
+                propCalls.insert(propCalls.end(), worldCalls.begin(), worldCalls.end());
+                std::sort(propCalls.begin(), propCalls.end());
+                worldCalls.clear();
+            }
+            if (!worldCalls.empty()) addWorld(baseName(path), model, so.transform, {so.tint.x, so.tint.y, so.tint.z}, skin, worldCalls);
+            if (!propCalls.empty() && set_.includeProps) {
+                PropPlacement p;
+                p.model = path;
+                p.name = baseName(path);
+                if (auto pos = p.name.find("agg_merge_"); pos != std::string::npos) p.name = p.name.substr(pos + 10);
+                p.skin = skin;
+                p.transform = so.transform;
+                p.tint = {so.tint.x, so.tint.y, so.tint.z};
+                p.drawCalls = std::move(propCalls);
+                props_.push_back(std::move(p));
+                ++bakedPropObjects;
+            }
         } else if (set_.includeProps) {
             PropPlacement p;
             p.model = path;
             p.name = baseName(path);
-            if (isMergedPropModel(path)) {
-                auto pos = p.name.find("agg_merge_");
-                p.name = p.name.substr(pos + 10);
-            }
             p.skin = skin;
             p.transform = so.transform;
             p.tint = {so.tint.x, so.tint.y, so.tint.z};
@@ -610,7 +667,19 @@ void MapConverter::collectWorld() {
         std::string skinStr = e.get("skin");
         int skin = it->second->skinIndex(skinStr);
         if (brush || isWorldModel(model)) {
-            if (set_.includeBrushEntities) addWorld(cls + "_" + baseName(model), *it->second, e.transform(), tint, skin, {});
+            if (!set_.includeBrushEntities) continue;
+            auto [worldCalls, propCalls] = splitDrawCalls(*it->second, skin, {});
+            if (!worldCalls.empty()) addWorld(cls + "_" + baseName(model), *it->second, e.transform(), tint, skin, worldCalls);
+            if (!propCalls.empty() && set_.includeProps) {
+                PropPlacement p;
+                p.model = model;
+                p.name = e.targetname().empty() ? baseName(model) : sanitizeName(e.targetname());
+                p.skin = skin;
+                p.transform = e.transform();
+                p.tint = tint;
+                p.drawCalls = std::move(propCalls);
+                props_.push_back(std::move(p));
+            }
         } else if (set_.includeProps) {
             PropPlacement p;
             p.model = model;
@@ -623,7 +692,8 @@ void MapConverter::collectWorld() {
     }
     size_t tris = 0;
     for (auto& w : world_) tris += w.triangles.size();
-    logInfo("World: {} objects, {} triangles; props: {}", world_.size(), tris, props_.size());
+    logInfo("World: {} objects, {} triangles; props: {} ({} baked into world nodes, kept as meshes)", world_.size(), tris, props_.size(),
+            bakedPropObjects);
 }
 
 void MapConverter::buildGeometry() {
@@ -735,7 +805,7 @@ void MapConverter::processTextures() {
     };
     std::vector<TexJob> jobs;
     std::map<std::tuple<std::string, int, bool, int>, size_t> jobIndex;
-    struct Use { MatInfo* mat; size_t color = SIZE_MAX, normal = SIZE_MAX, rough = SIZE_MAX, metal = SIZE_MAX; size_t flip[4] = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX}; };
+    struct Use { MatInfo* mat; size_t color = SIZE_MAX, normal = SIZE_MAX, rough = SIZE_MAX, metal = SIZE_MAX, emissive = SIZE_MAX; size_t flip[4] = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX}; };
     std::vector<Use> uses;
     auto jobFor = [&](const std::string& vtex, Kind kind, bool keepAlpha, int channel, const std::string& name) {
         auto [it, inserted] = jobIndex.try_emplace({vtex, static_cast<int>(kind), keepAlpha, channel}, jobs.size());
@@ -751,6 +821,7 @@ void MapConverter::processTextures() {
         return it->second;
     };
     bool appearanceMaps = set_.surfaceAppearance != SurfaceAppearanceMode::Off && set_.includeProps;
+    size_t emissiveMaterials = 0;
     // World materials need PBR maps for MaterialVariants, or for the world MeshParts' SurfaceAppearances.
     bool worldMaps = set_.appearance == AppearanceMode::MaterialVariants || set_.surfaceAppearance != SurfaceAppearanceMode::Off;
     size_t pbrMaterials = 0;
@@ -776,6 +847,11 @@ void MapConverter::processTextures() {
                 ++pbrSources[mi.pbrSource];
             }
         }
+        // Emissive masks only matter for SurfaceAppearances (MeshParts: props and world meshes).
+        if (set_.surfaceAppearance != SurfaceAppearanceMode::Off && !mi.emissiveTex.empty() && mi.emissiveStrength > 0) {
+            u.emissive = jobFor(mi.emissiveTex, Kind::Mask, false, 5, base + "_emissive");
+            ++emissiveMaterials;
+        }
         uses.push_back(u);
     }
     if (pbrMaterials > 0) {
@@ -783,6 +859,7 @@ void MapConverter::processTextures() {
         for (auto& [k, v] : pbrSources) detail += std::format("{}{} {}", detail.empty() ? "" : ", ", v, k);
         logInfo("PBR maps for {} materials ({})", pbrMaterials, detail);
     }
+    if (emissiveMaterials > 0) logInfo("Emissive masks for {} self-illuminated materials", emissiveMaterials);
     auto texDir = cacheDirectory() / L"textures";
     std::error_code ec;
     std::filesystem::create_directories(texDir, ec);
@@ -871,7 +948,7 @@ void MapConverter::processTextures() {
                             int minV = 0, maxV = 0;
                             Image mask = extractMask(tex.decodeRaw(0, maxDim), channel, minV, maxV);
                             // Metalness that is zero everywhere adds nothing (Roblox defaults to non-metal).
-                            job.blank = job.name.ends_with("_metallic") && maxV <= 2;
+                            job.blank = (job.name.ends_with("_metallic") || job.name.ends_with("_emissive")) && maxV <= 2;
                             // Flat masks only need a tiny image; identical ones share one upload.
                             if (maxV - minV <= 2) mask = constantImage((minV + maxV) / 2);
                             job.png = mask.encodePng(1); // 8-bit grayscale, Roblox's format for these maps
@@ -997,7 +1074,7 @@ void MapConverter::processTextures() {
         std::vector<int> liveUsers(jobs.size(), 0), flaggedUsers(jobs.size(), 0);
         for (auto& u : uses) {
             bool flagged = !findings[u.color].empty() && set_.contentCheck != ContentCheckMode::ReportOnly;
-            for (size_t k : {u.normal, u.rough, u.metal})
+            for (size_t k : {u.normal, u.rough, u.metal, u.emissive})
                 if (k != SIZE_MAX) (flagged ? flaggedUsers : liveUsers)[k]++;
         }
         for (size_t k = 0; k < jobs.size(); ++k)
@@ -1034,6 +1111,10 @@ void MapConverter::processTextures() {
         if (u.metal != SIZE_MAX && !jobs[u.metal].blank) {
             u.mat->metalnessUrl = jobs[u.metal].url;
             u.mat->metalnessFile = jobs[u.metal].file;
+        }
+        if (u.emissive != SIZE_MAX && !jobs[u.emissive].blank) {
+            u.mat->emissiveUrl = jobs[u.emissive].url;
+            u.mat->emissiveFile = jobs[u.emissive].file;
         }
     }
 }
@@ -1476,7 +1557,7 @@ Instance* MapConverter::makeMeshPart(Instance* parent, const MeshAsset& mesh, co
         if (mi.keepAlpha && mi.avgAlpha < 0.99 && !mi.additive) p->set("Transparency", 0.02f);
         // SurfaceAppearance carries the PBR maps (MaterialVariants tile per face and ignore mesh UVs) and gives
         // alpha-tested materials a clean cutout.
-        bool hasMaps = !mi.roughnessUrl.empty() || !mi.metalnessUrl.empty() || !mi.normalUrl.empty();
+        bool hasMaps = !mi.roughnessUrl.empty() || !mi.metalnessUrl.empty() || !mi.normalUrl.empty() || !mi.emissiveUrl.empty();
         if (hasMaps || mi.alphaTest || mi.translucent) {
             Vec3 tintClamped{std::min(c.x, 1.0), std::min(c.y, 1.0), std::min(c.z, 1.0)};
             bool alpha = mi.alphaTest || mi.translucent;
@@ -1488,6 +1569,13 @@ Instance* MapConverter::makeMeshPart(Instance* parent, const MeshAsset& mesh, co
                 if (!mi.metalnessUrl.empty()) sa->set("MetalnessMap", ContentId{mi.metalnessUrl});
                 sa->set("AlphaMode", EnumValue{alpha ? enums::Alpha_Transparency : enums::Alpha_Overlay});
                 sa->set("Color", toColor3(tintClamped.x, tintClamped.y, tintClamped.z));
+                if (!mi.emissiveUrl.empty()) {
+                    // The mask is a Content property the place file writer cannot store; strength and tint are set,
+                    // and the mask is kept as an attribute.
+                    sa->set("EmissiveStrength", static_cast<float>(mi.emissiveStrength));
+                    sa->set("EmissiveTint", toColor3(mi.emissiveTint.x, mi.emissiveTint.y, mi.emissiveTint.z));
+                    p->setAttribute("S2R_SA_EmissiveMask", mi.emissiveUrl);
+                }
             } else if (set_.surfaceAppearance == SurfaceAppearanceMode::StudioPlugin) {
                 // Read by the Studio plugin's "Finalize Map", which creates the SurfaceAppearances gradually.
                 p->setAttribute("S2R_SA_ColorMap", mi.imageUrl);
@@ -1496,6 +1584,11 @@ Instance* MapConverter::makeMeshPart(Instance* parent, const MeshAsset& mesh, co
                 if (!mi.metalnessUrl.empty()) p->setAttribute("S2R_SA_MetalnessMap", mi.metalnessUrl);
                 p->setAttribute("S2R_SA_AlphaMode", std::string(alpha ? "Transparency" : "Overlay"));
                 p->setAttribute("S2R_SA_Color", toColor3(tintClamped.x, tintClamped.y, tintClamped.z));
+                if (!mi.emissiveUrl.empty()) {
+                    p->setAttribute("S2R_SA_EmissiveMask", mi.emissiveUrl);
+                    p->setAttribute("S2R_SA_EmissiveStrength", static_cast<float>(mi.emissiveStrength));
+                    p->setAttribute("S2R_SA_EmissiveTint", toColor3(mi.emissiveTint.x, mi.emissiveTint.y, mi.emissiveTint.z));
+                }
             }
         }
     }
@@ -1630,7 +1723,9 @@ void MapConverter::buildPropInstances() {
             double maxDim = std::max({size.x, size.y, size.z});
             bool collide = set_.propCollision && maxDim > 1.0;
             // Merged prop models hold many scattered instances: a hull would block the space between them.
-            uint32_t fidelity = isMergedPropModel(p.model) ? enums::CF_Precise : (maxDim < 2.0 ? enums::CF_Box : enums::CF_Hull);
+            // Props baked into world-node models are many props merged into one mesh: one hull around them would block
+            // the space between them.
+            uint32_t fidelity = isWorldModel(p.model) ? enums::CF_Precise : (maxDim < 2.0 ? enums::CF_Box : enums::CF_Hull);
             makeMeshPart(parent, mesh, cf, size, piece.material, cmul(piece.tint, p.tint), collide, fidelity, p.name);
         }
     }
