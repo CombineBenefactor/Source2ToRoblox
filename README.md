@@ -83,7 +83,7 @@ banned:
 - blood and gore in the picture itself, recognised by OpenAI's open-source CLIP image model. It compares each picture
   with descriptions of blood and gore and of harmless look-alikes such as red paint, rust and brick.
 
-**Tools > Flagged images** lists everything that was flagged, with the reason:
+**Tools > Flagged images** lists everything that was flagged, with the reason (click a thumbnail to see it larger):
 
 - **Approve & upload** uploads the image right away; maps converted after that use it.
 - **Reject** keeps it out.
@@ -94,7 +94,8 @@ banned:
 Conversions never wait for you to review. The check is a best-effort filter, not a guarantee.
 
 If Roblox warns or bans your account while maps convert, the map does not fail: it waits, retries every few minutes,
-and continues once uploads work again. Press **Cancel** to stop waiting.
+and continues once uploads work again. After you acknowledge a warning on roblox.com, press **Check now** in the status
+bar to retry at once instead of waiting. Press **Cancel** to stop waiting.
 
 ## Command line
 

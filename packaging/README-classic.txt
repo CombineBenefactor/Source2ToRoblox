@@ -38,7 +38,7 @@ Content check (before anything is uploaded)
   calls are only listed for you to check.
   Flagged images are held back by default: world surfaces use the texture's average colour and decals
   are left out. Settings > Content check can blur them instead, or only list them.
-- Tools > Flagged images shows each flagged image with the reason. "Approve & upload" uploads it right
+- Tools > Flagged images shows each flagged image with the reason; click a thumbnail to see it larger. "Approve & upload" uploads it right
   away and remembers it; maps converted after that use it (maps already converted are not changed).
   Conversions never wait for you to review.
 - For images the blood / gore model flagged, "Not blood/gore" and "Is blood/gore" teach it: later
@@ -50,7 +50,8 @@ Content check (before anything is uploaded)
 If Roblox warns or bans your account
 - The map does not fail. It waits and retries every few minutes (shown in the status bar) and continues
   by itself once uploads work again, e.g. after you acknowledge a warning on roblox.com or a ban ends.
-  Press Cancel to stop waiting.
+  "Check now" in the status bar retries at once (use it after acknowledging a warning). Press Cancel to
+  stop waiting.
 
 s2r-cli.exe is the same converter for the command line (run it without arguments for help).
 

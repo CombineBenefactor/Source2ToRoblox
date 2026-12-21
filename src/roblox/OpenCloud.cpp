@@ -55,7 +55,35 @@ void RateLimiter::onServerError() {
     interval_ = std::min(maxInterval_, interval_ * 1.25);
 }
 
+namespace {
+// "Check now": requests made (by the app) and the last request a check result answered; clients currently waiting.
+std::atomic<uint64_t> g_checkRequests{0};
+std::atomic<uint64_t> g_checkAnswered{0};
+std::atomic<int> g_waitingClients{0};
+} // namespace
+
 OpenCloudClient::OpenCloudClient(std::string apiKey) : apiKey_(trim(apiKey)) {}
+
+OpenCloudClient::~OpenCloudClient() {
+    if (accountBlocked_.load()) --g_waitingClients; // cancelled while waiting
+}
+
+void OpenCloudClient::checkAccountNow() { ++g_checkRequests; }
+bool OpenCloudClient::accountWaiting() { return g_waitingClients.load() > 0; }
+bool OpenCloudClient::accountCheckPending() { return g_checkRequests.load() != g_checkAnswered.load(); }
+
+void OpenCloudClient::sleepUntilRetry(double seconds) {
+    const uint64_t seen = g_checkRequests.load();
+    auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int64_t>(seconds * 1000));
+    while (std::chrono::steady_clock::now() < end) {
+        if (cancelled()) throw OpenCloudError(0, "cancelled");
+        if (g_checkRequests.load() != seen) {
+            logInfo("Checking the Roblox account now (Check now)");
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+}
 
 void OpenCloudClient::sleepFor(double seconds) {
     auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int64_t>(seconds * 1000));
@@ -118,6 +146,7 @@ void OpenCloudClient::waitForAccount(const std::string& message) {
     {
         std::lock_guard lock(accountMutex_);
         if (!accountBlocked_.exchange(true)) {
+            ++g_waitingClients;
             accountWaits_ = 0;
             logWarn("Roblox refuses requests for this account ({}). Waiting until it works again: if you were warned, "
                     "acknowledge the warning on roblox.com; if you were banned, the queue continues when the ban ends.",
@@ -125,15 +154,18 @@ void OpenCloudClient::waitForAccount(const std::string& message) {
         }
         n = ++accountWaits_;
     }
+    g_checkAnswered.store(g_checkRequests.load()); // Roblox refused again: that answers a pending "Check now"
     double minutes = std::min(10.0, 1.0 + n); // 2, 3, 4 ... 10 minutes between checks
     if (accountHandler_) accountHandler_(true, message, minutes);
-    sleepFor(minutes * 60.0);
+    sleepUntilRetry(minutes * 60.0);
 }
 
 void OpenCloudClient::accountWorks() {
     if (!accountBlocked_.load()) return;
     std::lock_guard lock(accountMutex_);
     if (accountBlocked_.exchange(false)) {
+        --g_waitingClients;
+        g_checkAnswered.store(g_checkRequests.load());
         logInfo("Roblox accepts requests for this account again; continuing.");
         if (accountHandler_) accountHandler_(false, {}, 0);
     }

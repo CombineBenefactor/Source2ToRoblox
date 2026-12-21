@@ -31,6 +31,7 @@
 #include <set>
 
 #include <cstdio>
+#include <cstring>
 #include <condition_variable>
 #include <iostream>
 #include <mutex>
@@ -445,6 +446,40 @@ static int goreScanCommand(int argc, char** argv) {
     return 0;
 }
 
+// Dev: what the text recognizer reads from an image, whole, downscaled and in overlapping tiles.
+static int ocrTestCommand(const std::string& file, int tile) {
+    auto img = decodeImageFile(readFileBytes(utf8ToPath(file)));
+    if (!img) return 1;
+    auto crop = [&](int x0, int y0, int w, int h) {
+        Image c;
+        c.width = w;
+        c.height = h;
+        c.rgba.resize(static_cast<size_t>(w) * h * 4);
+        for (int y = 0; y < h; ++y)
+            std::memcpy(&c.rgba[static_cast<size_t>(y) * w * 4], &img->rgba[(static_cast<size_t>(y0 + y) * img->width + x0) * 4], static_cast<size_t>(w) * 4);
+        return c;
+    };
+    auto run = [](const char* what, const Image& i) {
+        auto t0 = std::chrono::steady_clock::now();
+        std::wstring t = ContentChecker::ocrText(i);
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::string s = narrow(t);
+        for (char& c : s)
+            if (c == '\n') c = '|';
+        std::cout << std::format("[{} {}x{}, {:.0f} ms] {}\n", what, i.width, i.height, ms, s);
+    };
+    std::cout << file << " (" << img->width << "x" << img->height << ")\n";
+    run("whole", *img);
+    run("downscaled", img->downscaledToFit(1024));
+    int stride = tile / 2;
+    for (int y = 0; y + stride < img->height; y += stride)
+        for (int x = 0; x + stride < img->width; x += stride) {
+            int w = std::min(tile, img->width - x), h = std::min(tile, img->height - y);
+            run(std::format("tile {},{}", x, y).c_str(), crop(x, y, w, h));
+        }
+    return 0;
+}
+
 // Dev: records a blood / gore review for an image file, like the Flagged images window's buttons.
 // gore|ok [source]: adds a review (source as the app records it: button, approve, reject; default cli).
 // undo <source>: removes the image's review if it came from that source (like Restore after Reject).
@@ -743,19 +778,46 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (cmd == "gore-scan" && argc >= 3) return goreScanCommand(argc, argv);
+        if (cmd == "ocr-test" && argc >= 3) return ocrTestCommand(argv[2], argc >= 4 ? std::stoi(argv[3]) : 1024);
         if (cmd == "gore-review" && argc >= 4) return goreReviewCommand(argv[2], argv[3], argc >= 5 ? argv[4] : "cli");
         if (cmd == "scan-image" && argc >= 3) {
-            // Dev: content-check image files (no cache).
-            ContentChecker checker({}, "");
+            // Dev: content-check image files (no cache), on all cores. "@list.txt" reads one path per line;
+            // --flagged-only prints only images with findings.
+            std::vector<std::string> files;
+            bool flaggedOnly = false;
             for (int i = 2; i < argc; ++i) {
-                auto img = decodeImageFile(readFileBytes(utf8ToPath(argv[i])));
-                if (!img) {
-                    std::cout << argv[i] << ": not an image\n";
-                    continue;
-                }
-                auto f = checker.check(*img, "", {argv[i]}, true);
-                std::cout << argv[i] << ": " << (f.empty() ? "ok" : describeFindings(f)) << "\n";
+                std::string a = argv[i];
+                if (a == "--flagged-only") flaggedOnly = true;
+                else if (a.starts_with("@")) {
+                    if (auto t = readFileText(utf8ToPath(a.substr(1))))
+                        for (auto& line : split(*t, '\n'))
+                            if (auto l = trim(line); !l.empty()) files.push_back(std::string(l));
+                } else files.push_back(a);
             }
+            ContentChecker checker({}, "");
+            std::vector<std::string> results(files.size());
+            std::atomic<size_t> next{0}, done{0};
+            std::vector<std::thread> pool;
+            for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency()); ++t)
+                pool.emplace_back([&] {
+                    for (size_t i; (i = next++) < files.size();) {
+                        try {
+                            auto img = decodeImageFile(readFileBytes(utf8ToPath(files[i])));
+                            if (!img) results[i] = "not an image";
+                            else if (auto f = checker.check(*img, "", {files[i]}, true); !f.empty()) results[i] = describeFindings(f);
+                        } catch (const std::exception& e) {
+                            results[i] = std::string("error: ") + e.what();
+                        }
+                        if (size_t d = ++done; files.size() > 50 && d % 50 == 0) std::cerr << d << "/" << files.size() << "\n";
+                    }
+                });
+            for (auto& t : pool) t.join();
+            size_t flagged = 0;
+            for (size_t i = 0; i < files.size(); ++i) {
+                if (!results[i].empty()) ++flagged;
+                if (!results[i].empty() || !flaggedOnly) std::cout << files[i] << ": " << (results[i].empty() ? "ok" : results[i]) << "\n";
+            }
+            std::cerr << flagged << " of " << files.size() << " images flagged\n";
             return 0;
         }
         if (cmd == "cloud-test") return cloudCommand("probe");

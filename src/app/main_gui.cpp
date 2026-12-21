@@ -367,6 +367,15 @@ private:
     static bool flaggedByImageModel(const FlaggedEntry& e) { return e.reasons.find("image model") != std::string::npos; }
     std::map<std::string, std::future<ApproveResult>> approvals_;
     std::map<std::string, Thumb> thumbs_;
+    // Larger view of one flagged image (click its thumbnail).
+    std::string bigId_;
+    fs::path bigPath_;
+    std::string bigTitle_;
+    ID3D11ShaderResourceView* bigSrv_ = nullptr;
+    int bigW_ = 0, bigH_ = 0, bigSourceW_ = 0, bigSourceH_ = 0;
+    bool bigFocus_ = false;
+    void openBigPreview(const FlaggedEntry& e);
+    void drawBigPreview();
     std::string ocrLanguages_;
     bool ocrLanguagesRead_ = false;
 
@@ -517,6 +526,7 @@ void App::frame() {
     drawPopups();
     ImGui::End();
     drawFlaggedWindow();
+    drawBigPreview();
 }
 
 void App::drawMenu() {
@@ -1306,6 +1316,64 @@ ImTextureID App::thumbnail(const FlaggedEntry& e, ImVec2& size) {
     return reinterpret_cast<ImTextureID>(t.srv);
 }
 
+void App::openBigPreview(const FlaggedEntry& e) {
+    if (bigSrv_) bigSrv_->Release();
+    bigSrv_ = nullptr;
+    bigId_.clear();
+    try {
+        auto img = decodeImageFile(readFileBytes(e.preview));
+        if (!img) return;
+        bigSourceW_ = img->width;
+        bigSourceH_ = img->height;
+        Image shown = img->downscaledToFit(2048);
+        bigSrv_ = createTexture(shown);
+        if (!bigSrv_) return;
+        bigW_ = shown.width;
+        bigH_ = shown.height;
+        bigId_ = e.id;
+        bigPath_ = e.preview;
+        bigTitle_ = e.texture.empty() ? pathToUtf8(e.preview.filename()) : e.texture;
+        bigFocus_ = true;
+    } catch (const std::exception& ex) {
+        logWarn("Could not open the image: {}", ex.what());
+    }
+}
+
+void App::drawBigPreview() {
+    if (bigId_.empty() || !bigSrv_) return;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(vp->Size.x * 0.6f, vp->Size.y * 0.85f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (bigFocus_) {
+        ImGui::SetNextWindowFocus();
+        bigFocus_ = false;
+    }
+    bool open = true;
+    if (ImGui::Begin(std::format("{}###flaggedBigPreview", bigTitle_).c_str(), &open, ImGuiWindowFlags_NoCollapse)) {
+        ImVec2 avail = ImGui::GetContentRegionAvail();
+        avail.y -= ImGui::GetFrameHeightWithSpacing();
+        float scale = std::max(0.01f, std::min(avail.x / bigW_, avail.y / bigH_));
+        ImVec2 size(bigW_ * scale, bigH_ * scale);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (avail.x - size.x) * 0.5f));
+        // Over mid gray, so transparent decals stay visible.
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), IM_COL32(128, 128, 128, 255));
+        ImGui::Image(reinterpret_cast<ImTextureID>(bigSrv_), size);
+        ImGui::TextDisabled("%d x %d px", bigSourceW_, bigSourceH_);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Open in Windows")) openPath(bigPath_);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Close")) open = false;
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape)) open = false;
+    }
+    ImGui::End();
+    if (!open) {
+        bigSrv_->Release();
+        bigSrv_ = nullptr;
+        bigId_.clear();
+    }
+}
+
 void App::drawFlaggedWindow() {
     // Finished blood / gore reviews.
     for (auto it = reviewJobs_.begin(); it != reviewJobs_.end();) {
@@ -1413,8 +1481,16 @@ void App::drawFlaggedWindow() {
                 ImGui::TableNextColumn();
                 ImVec2 sz;
                 ImTextureID tex = thumbnail(e, sz);
-                if (tex) ImGui::Image(tex, sz);
-                else ImGui::TextDisabled("(no preview)");
+                if (tex) {
+                    ImGui::Image(tex, sz);
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                        ImGui::SetTooltip("Click to view larger");
+                    }
+                    if (ImGui::IsItemClicked()) openBigPreview(e);
+                } else {
+                    ImGui::TextDisabled("(no preview)");
+                }
                 ImGui::TableNextColumn();
                 ImGui::TextWrapped("%s", e.texture.c_str());
                 ImGui::TextDisabled("%s - %s", e.map.c_str(), e.game.c_str());
@@ -1538,6 +1614,20 @@ void App::drawStatusBar() {
         if (i.state == JobState::Done) ++done;
         if (i.state == JobState::Failed) ++failed;
         if (i.state == JobState::Running) current = &i;
+    }
+    // While Roblox refuses the account (warned / banned), "Check now" retries at once instead of at the next retry.
+    if (rbx::OpenCloudClient::accountWaiting()) {
+        bool checking = rbx::OpenCloudClient::accountCheckPending();
+        ImGui::BeginDisabled(checking);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.75f, 0.4f, 1));
+        if (ImGui::SmallButton(checking ? "Checking..." : "Check now")) rbx::OpenCloudClient::checkAccountNow();
+        ImGui::PopStyleColor();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Asks Roblox right away whether your account can upload again (for example after you acknowledged a "
+                              "warning on roblox.com), instead of waiting for the next automatic retry. If it is still moderated, "
+                              "the map keeps waiting.");
+        ImGui::SameLine();
     }
     if (current)
         ImGui::Text("Converting %s: %s (%.0f%%)", current->job.map.c_str(), current->stage.c_str(), current->progress * 100);

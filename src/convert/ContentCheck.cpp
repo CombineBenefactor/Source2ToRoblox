@@ -26,7 +26,7 @@ namespace s2r {
 
 namespace {
 
-constexpr int kScanVersion = 3;
+constexpr int kScanVersion = 4; // 4: text read at <= 1024 px plus tiles (2048 px images read as gibberish)
 constexpr double kBloodThreshold = 0.35;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -463,18 +463,8 @@ std::vector<ocr::OcrEngine>& enginesForThread() {
     return *engines;
 }
 
-std::wstring recognizeText(const Image& img) {
-    auto& engines = enginesForThread();
-    if (engines.empty() || img.empty()) return {};
-    // Text on textures is small: give the recognizer more pixels.
-    Image src = img;
-    int maxDim = std::max(img.width, img.height);
-    if (maxDim < 1400) {
-        double scale = std::min(2.0, 2048.0 / maxDim);
-        src = img.resized(std::max(1, static_cast<int>(img.width * scale)), std::max(1, static_cast<int>(img.height * scale)));
-    }
-    const uint32_t limit = ocr::OcrEngine::MaxImageDimension();
-    if (static_cast<uint32_t>(std::max(src.width, src.height)) > limit) src = src.downscaledToFit(static_cast<int>(limit));
+// One recognizer pass (the image is at most kOcrSize pixels per side).
+std::wstring recognizeOnce(const Image& src, std::vector<ocr::OcrEngine>& engines) {
     std::wstring text;
     try {
         imaging::SoftwareBitmap bmp(imaging::BitmapPixelFormat::Bgra8, src.width, src.height, imaging::BitmapAlphaMode::Premultiplied);
@@ -503,6 +493,68 @@ std::wstring recognizeText(const Image& img) {
         logDebug("OCR failed: {}", narrow(std::wstring(e.message())));
     }
     return text;
+}
+
+Image cropped(const Image& img, int x0, int y0, int w, int h) {
+    Image c;
+    c.width = w;
+    c.height = h;
+    c.rgba.resize(static_cast<size_t>(w) * h * 4);
+    for (int y = 0; y < h; ++y)
+        std::memcpy(&c.rgba[static_cast<size_t>(y) * w * 4], &img.rgba[(static_cast<size_t>(y0 + y) * img.width + x0) * 4],
+                    static_cast<size_t>(w) * 4);
+    return c;
+}
+
+// Windows' recognizer reads little or nothing on large, busy images: a 2048 px poster gave gibberish where the same
+// image at 1024 px read every line ("CHATKA", "VODKA", ...). Small print, on the other hand, needs more pixels (a can
+// label's "alcoholic" was only read enlarged). So every image is read twice: whole at most 1024 px (small ones
+// enlarged 2x), and in detail: at least 2048 px (enlarged up to 2x), in overlapping 1024 px tiles.
+constexpr int kOcrSize = 1024;
+
+std::wstring recognizeText(const Image& img) {
+    auto& engines = enginesForThread();
+    if (engines.empty() || img.empty()) return {};
+    std::wstring out;
+    std::set<std::wstring> seen;
+    auto add = [&](const std::wstring& text) {
+        size_t pos = 0;
+        while (pos < text.size()) {
+            size_t nl = text.find(L'\n', pos);
+            std::wstring line = text.substr(pos, nl == std::wstring::npos ? std::wstring::npos : nl - pos);
+            pos = nl == std::wstring::npos ? text.size() : nl + 1;
+            if (!line.empty() && seen.insert(line).second) out += line + L'\n';
+        }
+    };
+    const int w = img.width, h = img.height, maxDim = std::max(w, h);
+    if (maxDim > kOcrSize) add(recognizeOnce(img.downscaledToFit(kOcrSize), engines));
+    else if (maxDim * 2 <= kOcrSize) add(recognizeOnce(img.resized(w * 2, h * 2), engines));
+    else add(recognizeOnce(img, engines));
+    // Detail pass: images up to 1024 px are enlarged 2x first (tiny ones are already enlarged in the whole pass).
+    Image enlarged;
+    const Image* detail = &img;
+    if (maxDim <= kOcrSize && maxDim * 2 > kOcrSize) {
+        enlarged = img.resized(w * 2, h * 2);
+        detail = &enlarged;
+    }
+    if (std::max(detail->width, detail->height) > kOcrSize) {
+        const int dw = detail->width, dh = detail->height;
+        // Tile starts every half tile; the last one is moved back to end at the edge.
+        auto starts = [](int n) {
+            std::vector<int> v;
+            for (int p = 0;; p += kOcrSize / 2) {
+                if (p + kOcrSize >= n) {
+                    v.push_back(std::max(0, n - kOcrSize));
+                    break;
+                }
+                v.push_back(p);
+            }
+            return v;
+        };
+        for (int y : starts(dh))
+            for (int x : starts(dw)) add(recognizeOnce(cropped(*detail, x, y, std::min(kOcrSize, dw), std::min(kOcrSize, dh)), engines));
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -579,6 +631,8 @@ ContentChecker::ContentChecker(std::filesystem::path cacheDir, const std::string
     std::error_code ec;
     if (!cacheDir_.empty()) std::filesystem::create_directories(cacheDir_, ec);
 }
+
+std::wstring ContentChecker::ocrText(const Image& image) { return recognizeText(image); }
 
 bool ContentChecker::ocrAvailable() { return !enginesForThread().empty(); }
 

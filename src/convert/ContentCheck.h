@@ -46,6 +46,7 @@ public:
     std::vector<ContentFinding> checkNames(const std::vector<std::string>& names) const;
 
     static bool ocrAvailable();
+    static std::wstring ocrText(const Image& image); // dev: the text recognizer's raw output for one image
     static std::string ocrLanguages();
 
 private:

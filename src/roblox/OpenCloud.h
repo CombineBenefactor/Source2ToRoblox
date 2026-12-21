@@ -54,6 +54,7 @@ private:
 class OpenCloudClient {
 public:
     explicit OpenCloudClient(std::string apiKey);
+    ~OpenCloudClient();
 
     void setCancelFlag(const std::atomic<bool>* cancel) { cancel_ = cancel; }
     // Test runs: refuse every call that creates an asset or publishes, so nothing new reaches the account.
@@ -64,6 +65,13 @@ public:
     // starts (with Roblox's message and the retry interval in minutes) and when requests work again.
     using AccountWaitHandler = std::function<void(bool waiting, const std::string& message, double retryMinutes)>;
     void setAccountWaitHandler(AccountWaitHandler handler) { accountHandler_ = std::move(handler); }
+
+    // "Check now" (the app's button): every client waiting for the account retries its refused request at once instead
+    // of at the next scheduled retry. accountWaiting(): some client is waiting; accountCheckPending(): a requested check
+    // has not been answered yet (by Roblox refusing again, or accepting).
+    static void checkAccountNow();
+    static bool accountWaiting();
+    static bool accountCheckPending();
 
     // Creates an asset (Image, Audio, Model, ...) and waits for the operation. Returns the asset id.
     // moderationState (optional) receives Roblox's moderation state of the new asset (e.g. "Approved", "Reviewing",
@@ -119,6 +127,7 @@ private:
                          const std::vector<std::pair<std::string, std::string>>& headers, const std::vector<uint8_t>& body,
                          RateLimiter& limiter, int maxAttempts = 6);
     void sleepFor(double seconds);
+    void sleepUntilRetry(double seconds); // like sleepFor, but "Check now" ends it early
     bool cancelled() const { return cancel_ && cancel_->load(); }
     void waitForAccount(const std::string& message);
     void accountWorks();

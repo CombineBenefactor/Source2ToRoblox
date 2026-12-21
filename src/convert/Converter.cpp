@@ -401,10 +401,17 @@ ConvertResult MapConverter::run() {
                 // A warned or banned account: wait (and keep retrying) instead of failing the map.
                 cloud_->setAccountWaitHandler([this](bool waiting, const std::string& message, double minutes) {
                     if (!progress_.report) return;
-                    if (waiting)
-                        progress_.report(std::format("Waiting for your Roblox account ({}). Reactivate it on roblox.com; retrying every "
-                                                     "{:.0f} min. Cancel to stop.", message, minutes),
+                    if (waiting) {
+                        std::time_t now = std::time(nullptr);
+                        std::tm tm{};
+                        localtime_s(&tm, &now);
+                        char checked[8] = {};
+                        std::strftime(checked, sizeof(checked), "%H:%M", &tm);
+                        progress_.report(std::format("Waiting for your Roblox account ({}, checked {}). Acknowledge the warning on "
+                                                     "roblox.com, then press Check now; otherwise it retries every {:.0f} min.",
+                                                     message, checked, minutes),
                                          lastFraction_.load());
+                    }
                     else
                         progress_.report("Roblox accepts uploads again; continuing", lastFraction_.load());
                 });
