@@ -389,15 +389,16 @@ static int goreScanCommand(int argc, char** argv) {
             if (wanted && e.is_regular_file() && toLower(pathToUtf8(e.path().extension())) == ".png") files.push_back(e.path());
         }
     }
-    if (!goreModelAvailable()) {
-        std::cerr << "Gore model unavailable: " << goreModelStatus() << "\n";
+    if (!imageModelAvailable()) {
+        std::cerr << "Image model unavailable: " << imageModelStatus() << "\n";
         return 1;
     }
-    std::cout << goreModelStatus() << "\n";
+    std::cout << imageModelStatus() << "\n";
     struct Row {
-        float p = -1;
+        float p = -1; // highest group score
         std::string top, file;
         std::vector<float> embedding;
+        float group[kImageGroups] = {};
     };
     std::vector<Row> rows(files.size());
     std::atomic<size_t> next{0};
@@ -413,9 +414,14 @@ static int goreScanCommand(int argc, char** argv) {
                 rows[i].file = name;
                 try {
                     auto img = decodeImageFile(readFileBytes(files[i]));
-                    auto s = img ? scoreGore(*img, alpha) : std::nullopt;
-                    if (s) rows[i] = {s->probability, s->topText(), pathToUtf8(files[i]), std::move(s->embedding)};
-                    else rows[i].top = img ? "model failed" : "not an image";
+                    auto s = img ? scoreImage(*img, alpha) : std::nullopt;
+                    if (s) {
+                        rows[i] = {*std::max_element(std::begin(s->group), std::end(s->group)), s->topText(), pathToUtf8(files[i]),
+                                   std::move(s->embedding)};
+                        std::copy(std::begin(s->group), std::end(s->group), rows[i].group);
+                    } else {
+                        rows[i].top = img ? "model failed" : "not an image";
+                    }
                 } catch (const std::exception& e) {
                     rows[i].top = e.what();
                 }
@@ -424,13 +430,16 @@ static int goreScanCommand(int argc, char** argv) {
     for (auto& t : pool) t.join();
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.p > b.p; });
-    size_t hard = 0, soft = 0;
-    for (auto& r : rows) {
-        if (r.p >= goreHardThreshold()) ++hard;
-        else if (r.p >= goreSoftThreshold()) ++soft;
-    }
+    size_t hard[kImageGroups] = {}, soft[kImageGroups] = {};
+    for (auto& r : rows)
+        for (int g = 0; g < kImageGroups; ++g) {
+            if (r.group[g] >= imageGroupHard(g)) ++hard[g];
+            else if (r.group[g] >= imageGroupSoft(g)) ++soft[g];
+        }
+    if (!rows.empty()) std::cout << "  max   gore  alc/tob drugs  file                                                  closest description\n";
     for (size_t i = 0; i < rows.size() && (top == 0 || i < top); ++i)
-        std::cout << std::format("{:6.3f}  {:<52}  {}\n", rows[i].p, pathToUtf8(utf8ToPath(rows[i].file).filename()).substr(0, 52), rows[i].top);
+        std::cout << std::format("{:6.3f} {:5.2f} {:6.2f} {:6.2f}  {:<52}  {}\n", rows[i].p, rows[i].group[0], rows[i].group[1], rows[i].group[2],
+                                 pathToUtf8(utf8ToPath(rows[i].file).filename()).substr(0, 52), rows[i].top);
     if (!save.empty()) {
         std::string out;
         for (auto& r : rows) {
@@ -441,8 +450,10 @@ static int goreScanCommand(int argc, char** argv) {
         }
         writeFileText(utf8ToPath(save), out);
     }
-    std::cout << std::format("{} images in {:.1f} s: {} held back (>= {:.2f}), {} listed (>= {:.2f})\n", rows.size(), secs, hard,
-                             goreHardThreshold(), soft, goreSoftThreshold());
+    std::cout << std::format("{} images in {:.1f} s.", rows.size(), secs);
+    for (int g = 0; g < kImageGroups; ++g)
+        std::cout << std::format(" {}: {} held, {} listed.", imageGroupWhat(g), hard[g], soft[g]);
+    std::cout << "\n";
     return 0;
 }
 
@@ -480,8 +491,9 @@ static int ocrTestCommand(const std::string& file, int tile) {
     return 0;
 }
 
-// Dev: records a blood / gore review for an image file, like the Flagged images window's buttons.
-// gore|ok [source]: adds a review (source as the app records it: button, approve, reject; default cli).
+// Dev: records an image-model review for an image file, like the Flagged images window's buttons.
+// bad|ok [source]: adds a review ("gore" also means bad; source as the app records it: button, approve, reject;
+// default cli).
 // undo <source>: removes the image's review if it came from that source (like Restore after Reject).
 static int goreReviewCommand(const std::string& file, const std::string& verdict, const std::string& source) {
     std::string id = "cli:" + sha256Hex(readFileBytes(utf8ToPath(file))).substr(0, 24);
@@ -497,11 +509,12 @@ static int goreReviewCommand(const std::string& file, const std::string& verdict
     }
     auto embedding = clipEmbedding(*img, true);
     if (!embedding) {
-        std::cerr << "Gore model unavailable: " << goreModelStatus() << "\n";
+        std::cerr << "Image model unavailable: " << imageModelStatus() << "\n";
         return 1;
     }
-    GoreReviews::instance().add({id, file, verdict == "gore", std::move(*embedding), 0, source});
-    std::cout << "Saved: " << file << " = " << (verdict == "gore" ? "blood / gore" : "not blood / gore") << " ("
+    bool bad = verdict == "bad" || verdict == "gore";
+    GoreReviews::instance().add({id, file, bad, std::move(*embedding), 0, source});
+    std::cout << "Saved: " << file << " = " << (bad ? "a problem" : "not a problem") << " ("
               << GoreReviews::instance().size() << " reviews)\n";
     return 0;
 }
@@ -550,7 +563,7 @@ static void printUsage() {
         "Developer tools: dump <vpk|dir> <path> [maxChars] | mapinfo <gameRoot> <mod> <map> |\n"
         "                 ents <gameRoot> <mod> <map> <classes> | tex <vpk> <path> <outPrefix>\n"
         "                 gore-scan <png|folder>... [--top N] [--match a,b] [--opaque a,b] [--save file] |\n"
-        "                 gore-review <png> gore|ok [source] | gore-review <png> undo <source>\n";
+        "                 gore-review <png> bad|ok [source] | gore-review <png> undo <source>\n";
 }
 
 static std::optional<GameInstall> findGame(const std::string& query) {

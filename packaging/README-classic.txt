@@ -29,22 +29,23 @@ Converting
 Content check (before anything is uploaded)
 - Every image is checked first, because images Roblox rejects can get your account warned or banned:
   texture/material names (blood, gore, cigarettes, beer, ...), readable text via Windows' built-in text
-  recognition (tobacco, alcohol, drugs, gambling, profanity, links), barcodes and QR codes, and blood
-  and gore in the picture itself.
-- Blood and gore are recognised by an image model: OpenAI's open-source CLIP (onnxruntime.dll and the
-  "models" folder next to the exe; they must stay there). It compares each picture with descriptions of
-  blood and gore and of harmless look-alikes such as red paint, rust and brick, so bombsite letters
-  pass while blood decals, wounds and gory body textures are caught. Clear cases are held back; close
+  recognition (tobacco, alcohol, drugs, gambling, profanity, links), barcodes and QR codes, and blood,
+  gore, alcohol, tobacco and drugs in the picture itself.
+- The picture is checked by an image model: OpenAI's open-source CLIP (onnxruntime.dll and the "models"
+  folder next to the exe; they must stay there). It compares each picture with descriptions of what is
+  not allowed (blood and gore, beer and liquor bottles and labels, cigarette packs, drugs) and of
+  harmless look-alikes (red paint, rust, soap and water bottles, plants, signs), so bombsite letters and
+  shampoo bottles pass while blood decals and beer labels are caught. Clear cases are held back; close
   calls are only listed for you to check.
   Flagged images are held back by default: world surfaces use the texture's average colour and decals
   are left out. Settings > Content check can blur them instead, or only list them.
 - Tools > Flagged images shows each flagged image with the reason; click a thumbnail to see it larger. "Approve & upload" uploads it right
   away and remembers it; maps converted after that use it (maps already converted are not changed).
   Conversions never wait for you to review.
-- For images the blood / gore model flagged, "Not blood/gore" and "Is blood/gore" teach it: later
-  images that look almost the same (93% or more) get your verdict. Approving such an image counts as
-  "not blood/gore", rejecting it as "blood/gore" (Restore undoes that). Your reviews are kept in the
-  data folder (gore_reviews.json).
+- For images the image model flagged, "Not a problem" and "Is a problem" teach it: later images that
+  look almost the same (93% or more) get your verdict. Approving such an image counts as "not a
+  problem", rejecting it as "a problem" (Restore undoes that). Your reviews are kept in the data folder
+  (gore_reviews.json).
 - It is a best-effort filter, not a guarantee: stylised or tiny text and unusual images can get through.
 
 If Roblox warns or bans your account
@@ -56,5 +57,5 @@ If Roblox warns or bans your account
 s2r-cli.exe is the same converter for the command line (run it without arguments for help).
 
 Third-party software
-- ONNX Runtime (Microsoft, MIT license) and OpenAI's CLIP image model (MIT license), used for the blood
-  and gore check. Their licenses are in the "licenses" folder.
+- ONNX Runtime (Microsoft, MIT license) and OpenAI's CLIP image model (MIT license), used for the image
+  check. Their licenses are in the "licenses" folder.

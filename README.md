@@ -31,7 +31,7 @@ Get the latest zip from **[Releases](../../releases)**. There are two editions:
 If unsure, start with **Classic**.
 
 Unzip it somewhere you can write to (for example Documents), not into Program Files. Keep `onnxruntime.dll` and the
-`models` folder next to the exe: they run the blood/gore image check.
+`models` folder next to the exe: they run the image check.
 
 ## Requirements
 
@@ -80,16 +80,17 @@ banned:
 - texture and material names (blood, gore, cigarettes, beer, ...),
 - readable text, using Windows' built-in text recognition (tobacco, alcohol, drugs, gambling, profanity, links),
 - barcodes and QR codes,
-- blood and gore in the picture itself, recognised by OpenAI's open-source CLIP image model. It compares each picture
-  with descriptions of blood and gore and of harmless look-alikes such as red paint, rust and brick.
+- the picture itself, with OpenAI's open-source CLIP image model: blood and gore, alcohol and tobacco (beer and liquor
+  bottles and labels, cigarette packs) and drugs. It compares each picture with descriptions of those and of harmless
+  look-alikes such as red paint, rust, soap and water bottles, plants and signs.
 
 **Tools > Flagged images** lists everything that was flagged, with the reason (click a thumbnail to see it larger):
 
 - **Approve & upload** uploads the image right away; maps converted after that use it.
 - **Reject** keeps it out.
-- **Not blood/gore** / **Is blood/gore** teach the blood/gore check: later images that look almost the same get your
-  verdict. Approving an image the model flagged counts as "not blood/gore", rejecting it as "blood/gore"
-  (**Restore** undoes that).
+- **Not a problem** / **Is a problem** (on images the image model flagged) teach it: later images that look almost the
+  same get your verdict. Approving such an image counts as "not a problem", rejecting it as "a problem" (**Restore**
+  undoes that).
 
 Conversions never wait for you to review. The check is a best-effort filter, not a guarantee.
 
@@ -132,12 +133,12 @@ Source layout:
 | `src/core` | Helpers, logging, maths, HTTP |
 | `src/source2` | Reading Source 2 files: VPKs, textures, models, maps, sounds |
 | `src/roblox` | Writing place files, Roblox Open Cloud |
-| `src/convert` | The converter: geometry, materials, lighting, uploads, content check, blood/gore model |
+| `src/convert` | The converter: geometry, materials, lighting, uploads, content check, image model |
 | `src/app` | The app window, the CLI, settings, queue, flagged images |
 | `plugin`, `scripts` | The Studio plugin and the in-game Lua scripts (embedded into the programs) |
 | `packaging` | The README and licenses that go into the release zips |
 | `assets` | The app icon (light, and on a dark background) as PNG and SVG |
-| `tools/gore` | Calibration tools for the blood/gore descriptions and thresholds |
+| `tools/gore` | Calibration tools for the image model's descriptions and thresholds (`prompts.py`, `tune2.py`) |
 
 ## Making a release
 
@@ -155,7 +156,7 @@ Source layout:
 ## Third-party software and notes
 
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime) (Microsoft, MIT) and OpenAI's
-  [CLIP](https://github.com/openai/CLIP) image model (MIT) for the blood/gore check; their licenses ship in the
+  [CLIP](https://github.com/openai/CLIP) image model (MIT) for the image check; their licenses ship in the
   zips' `licenses` folder.
 - Fetched at build time: [lz4](https://github.com/lz4/lz4), [zstd](https://github.com/facebook/zstd),
   [meshoptimizer](https://github.com/zeux/meshoptimizer), [nlohmann/json](https://github.com/nlohmann/json),

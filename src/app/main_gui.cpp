@@ -347,17 +347,17 @@ private:
 
     // Teaches the gore check: the image's CLIP fingerprint is saved with your verdict, and later images that look
     // almost the same get that verdict.
-    void startGoreReview(const FlaggedEntry& e, bool gore, std::string source = "button") {
+    void startGoreReview(const FlaggedEntry& e, bool bad, std::string source = "button") {
         if (reviewJobs_.count(e.id) || e.preview.empty()) return;
-        std::string id = e.id, texture = e.texture;
+        std::string id = e.id, texture = e.texture, category = modelCategory(e);
         fs::path preview = e.preview;
-        reviewJobs_[id] = std::async(std::launch::async, [id, texture, preview, gore, source]() -> std::string {
+        reviewJobs_[id] = std::async(std::launch::async, [id, texture, preview, bad, source, category]() -> std::string {
             try {
                 auto img = decodeImageFile(readFileBytes(preview));
                 if (!img) return "the preview image could not be read";
                 auto embedding = clipEmbedding(*img, true);
-                if (!embedding) return "the image model is not available (" + goreModelStatus() + ")";
-                GoreReviews::instance().add({id, texture, gore, std::move(*embedding), 0, source});
+                if (!embedding) return "the image model is not available (" + imageModelStatus() + ")";
+                GoreReviews::instance().add({id, texture, bad, std::move(*embedding), 0, source, category});
                 return {};
             } catch (const std::exception& ex) {
                 return ex.what();
@@ -365,6 +365,16 @@ private:
         });
     }
     static bool flaggedByImageModel(const FlaggedEntry& e) { return e.reasons.find("image model") != std::string::npos; }
+    // The category of the image model's finding ("gore", "alcohol", ...), from the entry's reasons.
+    static std::string modelCategory(const FlaggedEntry& e) {
+        for (auto& part : split(e.reasons, ';')) {
+            if (part.find("image model") == std::string::npos) continue;
+            std::string c = trim(part.substr(0, part.find(':')));
+            if (!c.empty() && c.back() == '?') c.pop_back();
+            return c;
+        }
+        return {};
+    }
     std::map<std::string, std::future<ApproveResult>> approvals_;
     std::map<std::string, Thumb> thumbs_;
     // Larger view of one flagged image (click its thumbnail).
@@ -1375,7 +1385,7 @@ void App::drawBigPreview() {
 }
 
 void App::drawFlaggedWindow() {
-    // Finished blood / gore reviews.
+    // Finished image-model reviews.
     for (auto it = reviewJobs_.begin(); it != reviewJobs_.end();) {
         if (!ready(it->second)) {
             ++it;
@@ -1431,10 +1441,10 @@ void App::drawFlaggedWindow() {
     }
     ImGui::TextWrapped("Images the content check held back, blurred or listed, and images Roblox rejected. Conversions do not wait "
                        "for you. Approving an image uploads the original now and remembers it: maps converted from now on use it; "
-                       "maps already converted keep what they got. For images the blood / gore model flagged, \"Not blood/gore\" "
-                       "and \"Is blood/gore\" teach it: later images that look almost the same get your verdict. Approving such an image "
-                       "counts as \"Not blood/gore\", rejecting it as \"Is blood/gore\".");
-    ImGui::TextDisabled("Blood / gore model: %s. Your reviews: %zu.", goreModelStatus().c_str(), GoreReviews::instance().size());
+                       "maps already converted keep what they got. For images the image model flagged (blood / gore, alcohol, "
+                       "tobacco, drugs), \"Not a problem\" and \"Is a problem\" teach it: later images that look almost the same get "
+                       "your verdict. Approving such an image counts as \"Not a problem\", rejecting it as \"Is a problem\".");
+    ImGui::TextDisabled("Image model: %s. Your reviews: %zu.", imageModelStatus().c_str(), GoreReviews::instance().size());
     std::string apiKey;
     rbx::Creator creator;
     {
@@ -1523,12 +1533,11 @@ void App::drawFlaggedWindow() {
                     // "Reject" keeps the image out; saved as "dismissed" so earlier lists stay valid.
                     if (ImGui::SmallButton("Reject")) {
                         flagged_.update(e.id, [](FlaggedEntry& f) { f.state = "dismissed"; });
-                        // Rejecting an image the blood / gore model flagged confirms it (unless you already said otherwise).
+                        // Rejecting an image the image model flagged confirms it (unless you already said otherwise).
                         if (flaggedByImageModel(e) && !reviewed_.count(e.id)) startGoreReview(e, true, "reject");
                     }
                     if (flaggedByImageModel(e) && ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Keeps the image out, and teaches the blood / gore check that it is blood / gore. "
-                                          "Restore undoes both.");
+                        ImGui::SetTooltip("Keeps the image out, and teaches the image check that it is a problem. Restore undoes both.");
                 } else if (e.state == "approved") {
                     ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1), "Approved");
                     ImGui::TextDisabled("rbxassetid://%s", e.assetId.c_str());
@@ -1546,18 +1555,18 @@ void App::drawFlaggedWindow() {
                     }
                 }
                 if (flaggedByImageModel(e) && !e.preview.empty()) {
-                    // Teach the blood / gore check (later images that look almost the same get this verdict).
+                    // Teach the image check (later images that look almost the same get this verdict).
                     if (auto rv = reviewed_.find(e.id); rv != reviewed_.end())
-                        ImGui::TextColored(ImVec4(0.6f, 0.8f, 1, 1), rv->second ? "You: blood / gore" : "You: not blood / gore");
+                        ImGui::TextColored(ImVec4(0.6f, 0.8f, 1, 1), rv->second ? "You: a problem" : "You: not a problem");
                     ImGui::BeginDisabled(reviewJobs_.count(e.id) > 0);
-                    if (ImGui::SmallButton("Not blood/gore")) startGoreReview(e, false);
+                    if (ImGui::SmallButton("Not a problem")) startGoreReview(e, false);
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Teaches the blood / gore check: images that look almost the same as this one (%.0f%%+ similar) "
-                                          "pass it in later conversions.", kReviewMatchSimilarity * 100);
-                    if (ImGui::SmallButton("Is blood/gore")) startGoreReview(e, true);
+                        ImGui::SetTooltip("Teaches the image check: images that look almost the same as this one (%.0f%%+ similar) pass "
+                                          "it in later conversions.", kReviewMatchSimilarity * 100);
+                    if (ImGui::SmallButton("Is a problem")) startGoreReview(e, true);
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Teaches the blood / gore check: images that look almost the same as this one (%.0f%%+ similar) "
-                                          "are held back in later conversions.", kReviewMatchSimilarity * 100);
+                        ImGui::SetTooltip("Teaches the image check: images that look almost the same as this one (%.0f%%+ similar) are "
+                                          "held back in later conversions.", kReviewMatchSimilarity * 100);
                     ImGui::EndDisabled();
                 }
                 if (!e.preview.empty()) {

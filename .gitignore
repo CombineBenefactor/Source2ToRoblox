@@ -22,6 +22,8 @@
 /tools/clipvenv/
 __pycache__/
 /tools/gore/pos/
+/tools/gore/sets/
+/tools/gore/plants/
 /tools/gore/builtin_safe/*.png
 /tools/gore/*.png
 /tools/gore/*_vtex.txt

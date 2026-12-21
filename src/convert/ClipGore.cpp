@@ -53,14 +53,14 @@ void load(Model& m) {
     std::error_code ec;
     if (!std::filesystem::exists(dll, ec) || !std::filesystem::exists(file, ec)) {
         m.status = "not installed (onnxruntime.dll or models\\clip-vit-b32-vision-int8.onnx is missing next to the program)";
-        logInfo("Gore model: {}", m.status);
+        logInfo("Image model: {}", m.status);
         return;
     }
     // Full path: never pick up another onnxruntime.dll (Windows can ship an older one in System32).
     HMODULE h = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!h) {
         m.status = std::format("onnxruntime.dll could not be loaded (Windows error {})", GetLastError());
-        logWarn("Gore model: {}", m.status);
+        logWarn("Image model: {}", m.status);
         return;
     }
     using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
@@ -69,7 +69,7 @@ void load(Model& m) {
     const OrtApi* api = base ? base->GetApi(ORT_API_VERSION) : nullptr;
     if (!api) {
         m.status = std::format("onnxruntime.dll {} is not the expected version", base ? base->GetVersionString() : "?");
-        logWarn("Gore model: {}", m.status);
+        logWarn("Image model: {}", m.status);
         return;
     }
     std::string error;
@@ -84,13 +84,13 @@ void load(Model& m) {
     if (options) api->ReleaseSessionOptions(options);
     if (!ok) {
         m.status = "the model could not be loaded: " + error;
-        logWarn("Gore model: {}", m.status);
+        logWarn("Image model: {}", m.status);
         return;
     }
     m.api = api;
     m.ok = true;
     m.status = std::format("CLIP ViT-B/32 (int8) on ONNX Runtime {}", base->GetVersionString());
-    logInfo("Gore model: {}", m.status);
+    logInfo("Image model: {}", m.status);
 }
 
 // Source pixel ranges and weights for an area (box) resample from n to kSize samples.
@@ -150,28 +150,45 @@ std::vector<float> preprocess(const Image& img, bool alphaIsOpacity) {
 
 } // namespace
 
-const char* GoreScore::topText() const {
-    return topPrompt >= 0 && topPrompt < clipgore::kGorePrompts + clipgore::kSafePrompts ? clipgore::kPromptText[topPrompt] : "";
+static_assert(clipgore::kCategories == kImageCategories && clipgore::kGroups == kImageGroups, "regenerate ClipGorePrompts.h");
+
+const char* ImageScore::topText() const { return topPrompt >= 0 && topPrompt < clipgore::kPrompts ? clipgore::kPromptText[topPrompt] : ""; }
+
+int ImageScore::leadingCategory(int g) const {
+    int best = -1;
+    for (int c = 0; c < kImageCategories; ++c)
+        if (clipgore::kGroupOfCategory[c] == g && (best < 0 || category[c] > category[best])) best = c;
+    return best;
 }
 
-bool GoreScore::topIsGore() const { return topPrompt >= 0 && topPrompt < clipgore::kGorePrompts; }
+const char* imageCategoryName(int c) { return c >= 0 && c < kImageCategories ? clipgore::kCategoryName[c] : "image"; }
 
-bool goreModelAvailable() {
+const char* imageCategoryWhat(int c) {
+    static const char* what[] = {"blood / gore", "alcohol", "tobacco", "drugs"};
+    return c >= 0 && c < kImageCategories ? what[c] : "a problem";
+}
+
+const char* imageGroupWhat(int g) {
+    static const char* what[] = {"blood / gore", "alcohol or tobacco", "drugs"};
+    return g >= 0 && g < kImageGroups ? what[g] : "";
+}
+
+float imageGroupHard(int g) { return g >= 0 && g < kImageGroups ? clipgore::kGroupHard[g] : 1.0f; }
+float imageGroupSoft(int g) { return g >= 0 && g < kImageGroups ? clipgore::kGroupSoft[g] : 1.0f; }
+
+bool imageModelAvailable() {
     Model& m = model();
     std::call_once(m.once, [&] { load(m); });
     return m.ok;
 }
 
-std::string goreModelStatus() {
-    goreModelAvailable();
+std::string imageModelStatus() {
+    imageModelAvailable();
     return model().status;
 }
 
-float goreHardThreshold() { return clipgore::kHardThreshold; }
-float goreSoftThreshold() { return clipgore::kSoftThreshold; }
-
 std::optional<std::vector<float>> clipEmbedding(const Image& image, bool alphaIsOpacity) {
-    if (image.empty() || !goreModelAvailable()) return std::nullopt;
+    if (image.empty() || !imageModelAvailable()) return std::nullopt;
     Model& m = model();
     const OrtApi* api = m.api;
     std::vector<float> input = preprocess(image, alphaIsOpacity);
@@ -192,7 +209,7 @@ std::optional<std::vector<float>> clipEmbedding(const Image& image, bool alphaIs
     if (in) api->ReleaseValue(in);
     if (out) api->ReleaseValue(out);
     if (!ok || embedding.empty()) {
-        if (!m.warned.exchange(true)) logWarn("Gore model failed on an image: {}", error);
+        if (!m.warned.exchange(true)) logWarn("Image model failed on an image: {}", error);
         return std::nullopt;
     }
     double norm = 0;
@@ -202,13 +219,12 @@ std::optional<std::vector<float>> clipEmbedding(const Image& image, bool alphaIs
     return embedding;
 }
 
-GoreScore goreFromEmbedding(std::vector<float> embedding) {
-    GoreScore s;
+ImageScore scoreFromEmbedding(std::vector<float> embedding) {
+    ImageScore s;
     s.embedding = std::move(embedding);
     if (s.embedding.size() != kDim) return s;
-
-    // Softmax over all descriptions; the blood / gore ones come first.
-    constexpr int n = clipgore::kGorePrompts + clipgore::kSafePrompts;
+    // Softmax over every description; a category's score is the share of its descriptions.
+    constexpr int n = clipgore::kPrompts;
     float logits[n];
     float best = -1e30f;
     for (int i = 0; i < n; ++i) {
@@ -220,20 +236,23 @@ GoreScore goreFromEmbedding(std::vector<float> embedding) {
             s.topPrompt = i;
         }
     }
-    double sum = 0, gore = 0;
+    double sum = 0, cat[kImageCategories] = {};
     for (int i = 0; i < n; ++i) {
         double e = std::exp(static_cast<double>(logits[i] - best));
         sum += e;
-        if (i < clipgore::kGorePrompts) gore += e;
+        if (int c = clipgore::kPromptCategory[i]; c >= 0) cat[c] += e;
     }
-    s.probability = static_cast<float>(gore / sum);
+    for (int c = 0; c < kImageCategories; ++c) {
+        s.category[c] = static_cast<float>(cat[c] / sum);
+        s.group[clipgore::kGroupOfCategory[c]] += s.category[c];
+    }
     return s;
 }
 
-std::optional<GoreScore> scoreGore(const Image& image, bool alphaIsOpacity) {
+std::optional<ImageScore> scoreImage(const Image& image, bool alphaIsOpacity) {
     auto e = clipEmbedding(image, alphaIsOpacity);
     if (!e) return std::nullopt;
-    return goreFromEmbedding(std::move(*e));
+    return scoreFromEmbedding(std::move(*e));
 }
 
 float embeddingSimilarity(const std::vector<float>& a, const std::vector<float>& b) {

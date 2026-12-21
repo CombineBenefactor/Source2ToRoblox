@@ -48,6 +48,7 @@ const Keyword kTextWords[] = {
     {L"курить", "tobacco", false},
     // alcohol
     {L"beer", "alcohol", true}, {L"wine", "alcohol", true}, {L"vodka", "alcohol", false}, {L"whiskey", "alcohol", false},
+    {L"chatka", "alcohol", false}, {L"спирт", "alcohol", false}, // Half-Life: Alyx vodka brand; "spirit"
     {L"whisky", "alcohol", false}, {L"liquor", "alcohol", false}, {L"alcohol", "alcohol", false}, {L"booze", "alcohol", false},
     {L"tequila", "alcohol", false}, {L"champagne", "alcohol", false}, {L"brandy", "alcohol", false}, {L"cognac", "alcohol", false},
     {L"bourbon", "alcohol", false}, {L"brewery", "alcohol", false}, {L"brewing", "alcohol", false}, {L"lager", "alcohol", true},
@@ -85,6 +86,7 @@ const Keyword kNameWords[] = {
     {L"cigar", "tobacco", false}, {L"tobacco", "tobacco", false}, {L"ashtray", "tobacco", false}, {L"nicotin", "tobacco", false},
     {L"marlboro", "tobacco", false}, {L"smoking", "tobacco", false},
     {L"beer", "alcohol", true}, {L"wine", "alcohol", true}, {L"vodka", "alcohol", false}, {L"whiskey", "alcohol", false},
+    {L"chatka", "alcohol", false}, {L"спирт", "alcohol", false}, // Half-Life: Alyx vodka brand; "spirit"
     {L"whisky", "alcohol", false}, {L"liquor", "alcohol", false}, {L"alcohol", "alcohol", false}, {L"booze", "alcohol", false},
     {L"tequila", "alcohol", false}, {L"champagne", "alcohol", false}, {L"brandy", "alcohol", false}, {L"cognac", "alcohol", false},
     {L"bourbon", "alcohol", false}, {L"brewery", "alcohol", false}, {L"saloon", "alcohol", false}, {L"tavern", "alcohol", false},
@@ -739,10 +741,10 @@ std::vector<ContentFinding> ContentChecker::check(const Image& image, const std:
     }
     if (s.qrCode) addFinding(out, "qr code", "QR code pattern");
     if (s.barcode) addFinding(out, "barcode", "barcode pattern");
-    // Blood / gore: the CLIP image model plus your reviews; the color hint only when the model is not installed.
-    // The image is the one that would be uploaded: its alpha is transparency (opaque textures have none).
+    // Image model (blood / gore, alcohol, tobacco, drugs) plus your reviews; the color hint for blood only when the model
+    // is not installed. The image is the one that would be uploaded: its alpha is transparency (opaque textures have none).
     std::optional<std::vector<float>> embedding;
-    if (goreModelAvailable()) {
+    if (imageModelAvailable()) {
         std::filesystem::path efile = file.empty() ? std::filesystem::path() : cacheDir_ / utf8ToPath(contentHash + ".clip");
         embedding = readEmbedding(efile);
         if (!embedding) {
@@ -752,18 +754,24 @@ std::vector<ContentFinding> ContentChecker::check(const Image& image, const std:
     }
     if (embedding) {
         auto review = GoreReviews::instance().nearest(*embedding);
-        GoreScore g = goreFromEmbedding(*embedding);
         auto shortName = [](const std::string& path) { return path.substr(path.find_last_of('/') + 1); };
-        if (review && review->gore)
-            addFinding(out, "gore", std::format("like {}, which you marked as blood / gore (image model, {:.0f}% similar)",
-                                                shortName(review->texture), review->similarity * 100));
-        else if (review)
-            ; // like an image you marked as harmless: the model's score is not used
-        else if (g.probability >= goreHardThreshold())
-            addFinding(out, "gore", std::format("blood / gore in the image (image model {:.0f}%, closest: {})", g.probability * 100, g.topText()));
-        else if (g.probability >= goreSoftThreshold())
-            addFinding(out, "gore?", std::format("may show blood / gore (image model {:.0f}%, closest: {})", g.probability * 100, g.topText()),
-                       true);
+        if (review && review->bad) {
+            addFinding(out, review->category.empty() ? "image" : review->category,
+                       std::format("like {}, which you marked as a problem (image model, {:.0f}% similar)", shortName(review->texture),
+                                   review->similarity * 100));
+        } else if (!review) { // a "not a problem" review of a very similar image: the model's scores are not used
+            ImageScore sc = scoreFromEmbedding(*embedding);
+            for (int g = 0; g < kImageGroups; ++g) {
+                float p = sc.group[g];
+                if (p < imageGroupSoft(g)) continue;
+                bool soft = p < imageGroupHard(g);
+                std::string category = std::string(imageCategoryName(sc.leadingCategory(g))) + (soft ? "?" : "");
+                addFinding(out, category,
+                           std::format("{} {} (image model {:.0f}%, closest: {})", soft ? "may show" : "shows", imageGroupWhat(g), p * 100,
+                                       sc.topText()),
+                           soft);
+            }
+        }
     } else if (decal && s.bloodFraction >= kBloodThreshold) {
         addFinding(out, "gore?", std::format("dark red covering {:.0f}% of the decal (blood or red paint?)", s.bloodFraction * 100), true);
     }

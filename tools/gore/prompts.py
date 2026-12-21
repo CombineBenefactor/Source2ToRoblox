@@ -1,4 +1,5 @@
-# Descriptions CLIP compares each image with. GORE: blood and gore; SAFE: harmless things that can look similar.
+# Descriptions CLIP compares each image with: one list per category the image check looks for, then SAFE, harmless
+# things that can look similar. Each category's score is its share of CLIP's match (softmax over every description).
 GORE = [
     "blood splatter",
     "a splatter of red blood on a wall",
@@ -69,7 +70,100 @@ SAFE = [
     "a crumpled white sheet",
     "red plastic",
     "animal fur",
+    # look-alikes for alcohol, tobacco and drugs
+    "a plastic water bottle",
+    "a bottle of dish soap",
+    "a laundry detergent bottle",
+    "a bottle of bleach",
+    "a shampoo bottle",
+    "a medicine bottle",
+    "a soda can",
+    "a can of paint",
+    "a food can label",
+    "a glass jar of food",
+    "a first aid kit",
+    "a medical health vial",
+    "a fire safety sign",
+    "grass and weeds",
+    "a leafy green shrub",
+    "a tuft of wild weeds",
+    "a potted plant",
+    "grapevine leaves",
+    "a bar stool",
+    "a wooden shelf",
+    "wooden pallets",
+    "a newspaper page",
+    "a magazine cover",
+    "a propaganda poster",
+    "a cardboard box with printed labels",
+    "a coffee cup",
+    "a metal pipe",
+    "a warning sign",
+    "a road sign",
+    "a sign with printed text",
+    "a vintage food advertisement",
+    "a sticker with printed text",
+    "paper documents and notes",
+    "a manhole cover",
+    "a metal drain grate",
+    "a box of tea",
+    "a milk carton",
+    "a juice carton",
+    "a lemonade can",
+    "a door hanger sign",
 ]
+ALCOHOL = [
+    "a beer bottle",
+    "a beer bottle label",
+    "a vodka bottle",
+    "a vodka bottle label",
+    "a wine bottle",
+    "a wine bottle label",
+    "a whiskey bottle",
+    "liquor bottles on a shelf",
+    "an alcohol advertisement",
+    "a beer can",
+    "a glass of beer",
+    "a glass of wine",
+    "a texture of a glass bottle with an alcohol label",
+    "a Russian beer bottle label",
+    "a vodka label with Cyrillic text",
+    "labels of a bottle of spirits",
+    "a lager beer label",
+]
+TOBACCO = [
+    "a pack of cigarettes",
+    "cigarettes",
+    "a lit cigarette",
+    "cigarette butts in an ashtray",
+    "a cigar",
+    "a tobacco advertisement",
+    "a person smoking a cigarette",
+]
+DRUGS = [
+    "marijuana leaves",
+    "a cannabis plant",
+    "a marijuana joint",
+    "a bag of white powder drugs",
+    "illegal drug pills",
+    "a syringe for injecting drugs",
+    "a bong",
+    "drug paraphernalia",
+]
+CATEGORIES = [('gore', GORE), ('alcohol', ALCOHOL), ('tobacco', TOBACCO), ('drugs', DRUGS)]
 SCALE = 100.0   # CLIP's logit scale
-HARD = 0.7      # blood/gore probability at which an image is held back
-SOFT = 0.6      # listed for review
+# Decisions are made per group: CLIP mixes up alcohol and tobacco labels (beer labels score as cigarette packs and the
+# other way round), so those two share one score; the finding names whichever of the two matched more.
+GROUPS = [('gore', ['gore']), ('alcohol/tobacco', ['alcohol', 'tobacco']), ('drugs', ['drugs'])]
+# Score at which an image is held back (HARD) or listed for review (SOFT), per group.
+HARD = {'gore': 0.7, 'alcohol/tobacco': 0.7, 'drugs': 0.7}
+SOFT = {'gore': 0.6, 'alcohol/tobacco': 0.6, 'drugs': 0.5}
+# Per category, for tune2.py's report.
+HARD.update({'alcohol': 0.7, 'tobacco': 0.7})
+SOFT.update({'alcohol': 0.6, 'tobacco': 0.6})
+
+
+def all_prompts():
+    """(category or None for SAFE, text) in the order the embeddings are stored."""
+    out = [(c, t) for c, lst in CATEGORIES for t in lst]
+    return out + [(None, t) for t in SAFE]

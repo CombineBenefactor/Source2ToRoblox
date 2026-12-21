@@ -50,7 +50,8 @@ void GoreReviews::loadIfChanged() const {
         GoreReview g;
         g.id = r.value("id", std::string());
         g.texture = r.value("texture", std::string());
-        g.gore = r.value("gore", false);
+        g.bad = r.value("bad", r.value("gore", false)); // version 1 files saved "gore"
+        g.category = r.value("category", std::string(r.contains("gore") ? "gore" : ""));
         g.time = r.value("time", int64_t{0});
         g.source = r.value("source", std::string());
         if (r.contains("embedding") && r["embedding"].is_array())
@@ -68,7 +69,7 @@ void GoreReviews::add(GoreReview review) {
     if (review.time == 0)
         review.time = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     std::erase_if(s.reviews, [&](const GoreReview& r) { return r.id == review.id; });
-    logInfo("Gore review: {} as {} ({})", review.texture.empty() ? review.id : review.texture, review.gore ? "blood / gore" : "not blood / gore",
+    logInfo("Image review: {} as {} ({})", review.texture.empty() ? review.id : review.texture, review.bad ? "a problem" : "not a problem",
             review.source.empty() ? "button" : review.source);
     s.reviews.push_back(std::move(review));
     saveLocked();
@@ -80,7 +81,7 @@ void GoreReviews::remove(const std::string& id, const std::string& onlySource) {
     loadIfChanged();
     size_t n = std::erase_if(s.reviews, [&](const GoreReview& r) { return r.id == id && r.source == onlySource; });
     if (n == 0) return;
-    logInfo("Gore review undone ({})", onlySource);
+    logInfo("Image review undone ({})", onlySource);
     saveLocked();
 }
 
@@ -89,8 +90,9 @@ void GoreReviews::saveLocked() const {
     State& s = *state_;
     json list = json::array();
     for (auto& r : s.reviews)
-        list.push_back({{"id", r.id}, {"texture", r.texture}, {"gore", r.gore}, {"time", r.time}, {"source", r.source}, {"embedding", r.embedding}});
-    json j = {{"version", 1}, {"model", "clip-vit-b32-vision-int8"}, {"reviews", list}};
+        list.push_back({{"id", r.id}, {"texture", r.texture}, {"bad", r.bad}, {"category", r.category}, {"time", r.time}, {"source", r.source},
+                        {"embedding", r.embedding}});
+    json j = {{"version", 2}, {"model", "clip-vit-b32-vision-int8"}, {"reviews", list}};
     try {
         auto tmp = s.file;
         tmp += L".tmp";
@@ -114,7 +116,7 @@ std::optional<GoreReviewMatch> GoreReviews::nearest(const std::vector<float>& em
     std::optional<GoreReviewMatch> best;
     for (auto& r : s.reviews) {
         float sim = embeddingSimilarity(embedding, r.embedding);
-        if (sim >= kReviewMatchSimilarity && (!best || sim > best->similarity)) best = GoreReviewMatch{r.gore, sim, r.texture};
+        if (sim >= kReviewMatchSimilarity && (!best || sim > best->similarity)) best = GoreReviewMatch{r.bad, sim, r.texture, r.category};
     }
     // Built-in reviews (shipped with the program); your own reviews win when they are at least as similar.
     if (embedding.size() == 512)
@@ -122,7 +124,7 @@ std::optional<GoreReviewMatch> GoreReviews::nearest(const std::vector<float>& em
             float sim = 0;
             for (int k = 0; k < 512; ++k) sim += embedding[k] * clipgore::kBuiltinSafeEmbeddings[i][k];
             if (sim >= kReviewMatchSimilarity && (!best || sim > best->similarity))
-                best = GoreReviewMatch{false, sim, std::string("built-in review: ") + clipgore::kBuiltinSafeName[i]};
+                best = GoreReviewMatch{false, sim, std::string("built-in review: ") + clipgore::kBuiltinSafeName[i], {}};
         }
     return best;
 }
@@ -132,7 +134,7 @@ std::optional<bool> GoreReviews::verdict(const std::string& id) const {
     std::lock_guard lock(s.mutex);
     loadIfChanged();
     for (auto& r : s.reviews)
-        if (r.id == id) return r.gore;
+        if (r.id == id) return r.bad;
     return std::nullopt;
 }
 

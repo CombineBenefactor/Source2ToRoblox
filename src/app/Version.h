@@ -3,7 +3,7 @@
 #ifndef S2R_VERSION_H
 #define S2R_VERSION_H
 
-#define S2R_VERSION_RC 1,1,2,0
-#define S2R_VERSION_TEXT "1.1.2"
+#define S2R_VERSION_RC 1,2,0,0
+#define S2R_VERSION_TEXT "1.2.0"
 
 #endif
