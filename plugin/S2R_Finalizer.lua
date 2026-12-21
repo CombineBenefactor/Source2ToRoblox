@@ -5,8 +5,9 @@
 --   * resolves MeshParts whose mesh ids were not known at conversion time,
 --   * regenerates mesh collision geometry,
 --   * aligns the sun with the converted light_environment,
---   * builds the texture packs of converted MaterialVariants and adds SurfaceAppearances (PBR maps, alpha cutouts) to
---     MeshParts, paced so Roblox's texture-pack rate limit is not hit (published places only).
+--   * builds the texture packs of converted MaterialVariants, SurfaceAppearances and Textures (adding the
+--     SurfaceAppearances first when the converter left them to the plugin), paced so Roblox's texture-pack rate limit
+--     is not hit (published places only).
 -- A progress window shows the running step, how far along it is, the time left and a Cancel button.
 -- Installed by the Source2ToRoblox app into %LOCALAPPDATA%\Roblox\Plugins.
 
@@ -546,6 +547,20 @@ local function makeAppearance(part)
 	return sa
 end
 
+-- Makes Studio build an object's texture pack again. The map is changed while the object is out of the place, so no
+-- pack is built for the in-between state (changing it in place would upload a throwaway pack first).
+local function rebuildPack(obj, prop, cleared)
+	local parent = obj.Parent
+	if not parent then
+		return
+	end
+	obj.Parent = nil
+	local value = obj[prop]
+	obj[prop] = cleared
+	obj[prop] = value
+	obj.Parent = parent
+end
+
 -- Each job builds (or rebuilds) one distinct texture pack: run() starts it, reset() undoes it before a retry.
 local function collectPackJobs()
 	local jobs = {}
@@ -595,8 +610,38 @@ local function collectPackJobs()
 			end,
 		})
 	end
-	-- World part Textures with PBR maps or a glow mask (all stored in the place file): changing one of them makes
-	-- Studio build the Texture's pack. Identical Textures are changed together so they share one pack.
+	-- SurfaceAppearances written into the place file (S2R_Pbr): Studio builds their missing packs when the published
+	-- place opens, all at once, so some can be refused by the rate limit. Rebuilding them paced gives those another
+	-- go (a pack that already exists is found by its images and not uploaded again).
+	local saGroups, saOrder = {}, {}
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("SurfaceAppearance") and d:GetAttribute("S2R_Pbr") then
+			local key = table.concat({ d.ColorMap, d.NormalMap, d.RoughnessMap, d.MetalnessMap,
+				d.EmissiveMaskContent.Uri or "", d.AlphaMode.Name }, "|")
+			if not saGroups[key] then
+				saGroups[key] = {}
+				table.insert(saOrder, key)
+			end
+			table.insert(saGroups[key], d)
+		end
+	end
+	for _, key in ipairs(saOrder) do
+		local list = saGroups[key]
+		local first = list[1]
+		local prop = (first.NormalMap ~= "" and "NormalMap") or (first.RoughnessMap ~= "" and "RoughnessMap")
+			or (first.MetalnessMap ~= "" and "MetalnessMap") or "ColorMap"
+		table.insert(jobs, {
+			name = (first.Parent and first.Parent.Name or "SurfaceAppearance") .. " appearance",
+			run = function()
+				for _, sa in ipairs(list) do
+					rebuildPack(sa, prop, "")
+				end
+			end,
+			reset = function() end,
+		})
+	end
+	-- World part Textures with PBR maps or a glow mask (all stored in the place file): like SurfaceAppearances,
+	-- Studio builds their missing packs when the place opens; identical Textures are rebuilt together.
 	local texGroups, texOrder = {}, {}
 	for _, d in ipairs(workspace:GetDescendants()) do
 		if d:IsA("Texture") and d:GetAttribute("S2R_Pbr") then
@@ -616,18 +661,9 @@ local function collectPackJobs()
 		table.insert(jobs, {
 			name = (first.Parent and first.Parent.Name or "Texture") .. " texture",
 			run = function()
-				local value = first[prop]
 				local cleared = prop == "EmissiveMaskContent" and Content.none or ""
 				for _, t in ipairs(textures) do
-					if t.Parent then
-						t[prop] = cleared
-					end
-				end
-				task.wait(0.25)
-				for _, t in ipairs(textures) do
-					if t.Parent then
-						t[prop] = value
-					end
+					rebuildPack(t, prop, cleared)
 				end
 			end,
 			reset = function() end,

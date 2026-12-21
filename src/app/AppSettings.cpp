@@ -106,6 +106,9 @@ AppSettings loadAppSettings() {
         return s;
     }
     if (j.contains("convert")) settingsFromJson(j["convert"].dump(), s.convert);
+    // Version 2: SurfaceAppearances are written into the place file by default (the plugin used to create them).
+    if (j.value("version", 1) < 2 && s.convert.surfaceAppearance == SurfaceAppearanceMode::StudioPlugin)
+        s.convert.surfaceAppearance = SurfaceAppearanceMode::InPlaceFile;
     s.convert.apiKey = unprotectSecret(j.value("apiKeyProtected", std::string()));
     if (j.contains("extraGameFolders") && j["extraGameFolders"].is_array())
         for (auto& f : j["extraGameFolders"])
@@ -153,7 +156,7 @@ bool saveAppSettings(const AppSettings& s) {
             if (oj.is_object()) protectedKey = oj.value("apiKeyProtected", std::string());
         }
     json j;
-    j["version"] = 1;
+    j["version"] = 2;
     j["convert"] = json::parse(settingsToJson(s.convert, false));
     j["apiKeyProtected"] = protectedKey;
     json folders = json::array();

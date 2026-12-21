@@ -26,7 +26,8 @@ Converting
 - Open the .rbxl in Studio, publish it (File > Publish to Roblox), then press "Finalize Map" in the
   Source2ToRoblox toolbar to build unions and PBR materials (normal, roughness and metalness maps and
   the glow of lamps, screens and other self-illuminated surfaces, on props and on world part textures),
-  and publish again. Until then the colour textures show as usual. A progress window shows each step,
+  and publish again. Props already have their SurfaceAppearances in the place file; Finalize Map makes
+  sure every texture pack got built. A progress window shows each step,
   how far along it is and the time left; Cancel stops after the current item.
 
 Content check (before anything is uploaded)

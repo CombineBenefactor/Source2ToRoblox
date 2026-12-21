@@ -73,6 +73,10 @@ Unzip it somewhere you can write to (for example Documents), not into Program Fi
   PBR maps and glow show once **Finalize Map** has built the texture packs in a published place);
   **MaterialVariants** only render in a published place after Studio builds their texture packs; **Average texture
   colors** gives each part one plain colour.
+- **MeshPart PBR** (Settings > Appearance): SurfaceAppearances are **written into the place file** (default) with the
+  uploaded images, so props have their PBR materials as soon as the place opens. Roblox draws the maps from a texture
+  pack that Studio builds when the published place opens; **Finalize Map** rebuilds, paced, any that Roblox's rate
+  limit refused. **Created by the Studio plugin** leaves them to **Finalize Map** instead.
 - **Content check** (Settings): hold flagged images back (default), blur them, or only list them.
 
 ## Content check

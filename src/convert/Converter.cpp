@@ -1618,6 +1618,7 @@ Instance* MapConverter::makeMeshPart(Instance* parent, const MeshAsset& mesh, co
                 if (!mi.metalnessUrl.empty()) sa->set("MetalnessMap", ContentId{mi.metalnessUrl});
                 sa->set("AlphaMode", EnumValue{alpha ? enums::Alpha_Transparency : enums::Alpha_Overlay});
                 sa->set("Color", toColor3(tintClamped.x, tintClamped.y, tintClamped.z));
+                sa->setAttribute("S2R_Pbr", true); // Finalize Map / Apply PBR rebuild its texture pack if needed
                 if (!mi.emissiveUrl.empty()) {
                     sa->set("EmissiveMaskContent", ContentUri{mi.emissiveUrl});
                     sa->set("EmissiveStrength", static_cast<float>(mi.emissiveStrength));

@@ -292,6 +292,37 @@ static int writeTestModelCommand(int argc, char** argv) {
     return 0;
 }
 
+// Dev: one mesh twice, with only its TextureID and with a SurfaceAppearance written into the file (no texture pack).
+// write-test-sa <out> <mesh> <color> <normal> <rough> <metal> <sx> <sy> <sz>
+static int writeTestSaCommand(char** a) {
+    using namespace rbx;
+    Instance root("DataModel");
+    Instance* model = root.add("Model", "S2R_SaTest");
+    Vector3f size{std::stof(a[8]), std::stof(a[9]), std::stof(a[10])};
+    for (int withSa = 0; withSa < 2; ++withSa) {
+        Instance* p = model->add("MeshPart", withSa ? "WithSurfaceAppearance" : "TextureIdOnly");
+        p->set("Anchored", true);
+        CFrameF cf;
+        cf.p = {withSa ? 8.0f : -8.0f, size.y / 2 + 1, 170};
+        p->set("CFrame", cf);
+        p->set("size", size);
+        p->set("InitialSize", size);
+        p->set("MeshId", ContentId{a[3]});
+        p->set("TextureID", ContentId{a[4]});
+        if (withSa) {
+            Instance* sa = p->add("SurfaceAppearance", "SurfaceAppearance");
+            sa->set("ColorMap", ContentId{a[4]});
+            sa->set("NormalMap", ContentId{a[5]});
+            sa->set("RoughnessMap", ContentId{a[6]});
+            sa->set("MetalnessMap", ContentId{a[7]});
+            sa->set("AlphaMode", EnumValue{enums::Alpha_Overlay});
+        }
+    }
+    writeFileBytes(utf8ToPath(a[2]), writeBinary(root));
+    std::cout << "wrote " << a[2] << "\n";
+    return 0;
+}
+
 // Dev: Texture settings for a part at the origin (identity rotation) and a source UV mapping (texture placement test).
 // texplace slab|wedge sx sy sz gux guy guz gvx gvy gvz u0 v0
 static int texPlaceCommand(char** a) {
@@ -992,6 +1023,7 @@ int main(int argc, char** argv) {
         if (cmd == "materials" && argc >= 5) return materialsCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "texplace" && argc >= 14) return texPlaceCommand(argv);
         if (cmd == "write-test-model" && argc >= 3) return writeTestModelCommand(argc, argv);
+        if (cmd == "write-test-sa" && argc >= 11) return writeTestSaCommand(argv);
         if (cmd == "selfillum" && argc >= 5) return selfIllumCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "events" && argc >= 5) return eventsCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "tex" && argc >= 5) return dumpTexture(argv[2], argv[3], argv[4]);

@@ -1145,13 +1145,15 @@ void App::drawSettings() {
             helpMarker("After publishing, MeshParts get SurfaceAppearances (color, normal, roughness and metalness maps) on Roblox "
                        "with AssetService:CreateSurfaceAppearanceAsync, and the place is saved.");
         } else {
-            if (ImGui::Combo("##saMode", &saMode, "Off\0Created by the Studio plugin\0Written into the place file\0")) {
+            if (ImGui::Combo("##saMode", &saMode, "Off\0Created by the Studio plugin\0Written into the place file (default)\0")) {
                 c.surfaceAppearance = static_cast<SurfaceAppearanceMode>(saMode);
                 changed = true;
             }
-            helpMarker("Studio builds a texture pack for every SurfaceAppearance. Those only load once the place is published and their "
-                       "uploads are rate limited, so by default MeshParts keep their color texture and the plugin's 'Finalize Map' adds "
-                       "the SurfaceAppearances gradually. Publish from Studio afterwards.");
+            helpMarker("Written into the place file: MeshParts get their SurfaceAppearances (color, normal, roughness and metalness "
+                       "maps, glow) with the uploaded images right away. Roblox draws the maps from a texture pack that Studio builds "
+                       "when the published place opens; the plugin's 'Finalize Map' rebuilds, paced, any that Roblox's rate limit "
+                       "refused. Created by the Studio plugin: MeshParts keep their color texture until 'Finalize Map' adds the "
+                       "SurfaceAppearances.");
         }
         changed |= ImGui::Checkbox("Normal maps", &c.uploadNormalMaps);
     }

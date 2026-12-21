@@ -18,8 +18,10 @@ inline constexpr const char* kUploadDescription = "Generated with Source2ToRoblo
 enum class AppearanceMode : int { MaterialVariants = 0, Colors = 1, Textures = 2 };
 
 // How MeshParts get their SurfaceAppearance (PBR maps, alpha cutout).
-// Studio builds a "TexturePack" for every SurfaceAppearance; it can only load in a published place and its uploads are
-// rate limited, so by default the Studio plugin creates them gradually instead of the place file containing them.
+// SurfaceAppearances draw their maps from a "TexturePack" that Studio builds and uploads (rate limited, published
+// places only). InPlaceFile (default) writes them into the place file with the uploaded asset ids: Studio builds the
+// missing packs when the place opens, and the plugin's Finalize Map / Apply PBR rebuilds any it could not, paced.
+// StudioPlugin leaves only attributes for the plugin (or the Cloud finalize) to create them from.
 enum class SurfaceAppearanceMode : int { Off = 0, StudioPlugin = 1, InPlaceFile = 2 };
 
 // What happens to an image the content check flags (barcodes, tobacco / alcohol / drug text, gore, ...).
@@ -47,7 +49,7 @@ struct ConvertSettings {
     int maxTextureSize = 1024;
     bool uploadNormalMaps = false;
     bool uploadPbrMaps = true;       // roughness / metalness maps from ORM masks and packed channels
-    SurfaceAppearanceMode surfaceAppearance = SurfaceAppearanceMode::StudioPlugin;
+    SurfaceAppearanceMode surfaceAppearance = SurfaceAppearanceMode::InPlaceFile;
     // Content
     bool includeProps = true;
     bool includeBrushEntities = true;
