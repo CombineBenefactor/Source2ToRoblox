@@ -1,0 +1,38 @@
+# Build output and the packages made from it (build.bat rebuilds build\Release; dist zips are copied from there)
+/build/
+/dist/
+
+# Your data folder: texture/scan caches, upload history, converted maps, flagged images, gore reviews
+/Data/
+
+# Large downloads, kept out of git. To get them again:
+#   third_party/onnxruntime: onnxruntime-win-x64-1.32.0.zip from
+#     https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0
+#     sha256 aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127
+#     unpacked without its top folder. Headers and licenses are tracked; lib\ (onnxruntime.dll) is not.
+#   models/clip-vit-b32: from https://huggingface.co/Xenova/clip-vit-base-patch32
+#     onnx/vision_model_int8.onnx  sha256 0ab0c1b3ace708e539633af1744d5a95247fe4e14d3e08ff197ef82a6cb9bd93  (ships with the app)
+#     onnx/text_model.onnx         sha256 3f6571f5bad13a97c469c1622e1cfc4d9aef78b79fdbfcff804ca357bfada8cc  (tools/gore only)
+#     tokenizer.json                                                                                          (tools/gore only)
+/third_party/onnxruntime-dl/
+/third_party/onnxruntime/lib/
+/models/
+
+# Calibration tools: Python env, exported game textures, embeddings and file listings (all regenerated)
+/tools/clipvenv/
+__pycache__/
+/tools/gore/pos/
+/tools/gore/builtin_safe/*.png
+/tools/gore/*.png
+/tools/gore/*_vtex.txt
+/tools/gore/emb_*.tsv
+!/tools/gore/emb_builtin_safe.tsv
+/tools/gore/*.npy
+/tools/gore/*.npz
+
+# Editor and OS clutter
+.vs/
+.vscode/
+*.user
+Thumbs.db
+desktop.ini

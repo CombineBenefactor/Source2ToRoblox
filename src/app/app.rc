@@ -1,0 +1,12 @@
+// Source2ToRoblox GUI resources
+#pragma code_page(65001)
+#ifdef S2R_CLOUD_EDITION
+#define S2R_RC_DESCRIPTION "Source 2 to Roblox map converter (Cloud edition)"
+#define S2R_RC_NAME "Source2ToRoblox-Cloud"
+#define S2R_RC_FILE "Source2ToRoblox-Cloud.exe"
+#else
+#define S2R_RC_DESCRIPTION "Source 2 to Roblox map converter"
+#define S2R_RC_NAME "Source2ToRoblox"
+#define S2R_RC_FILE "Source2ToRoblox.exe"
+#endif
+#include "version.rc"

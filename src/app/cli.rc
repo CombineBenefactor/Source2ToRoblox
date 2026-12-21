@@ -1,0 +1,12 @@
+// Source2ToRoblox command line resources
+#pragma code_page(65001)
+#ifdef S2R_CLOUD_EDITION
+#define S2R_RC_DESCRIPTION "Source 2 to Roblox map converter, command line (Cloud edition)"
+#define S2R_RC_NAME "s2r-cloud-cli"
+#define S2R_RC_FILE "s2r-cloud-cli.exe"
+#else
+#define S2R_RC_DESCRIPTION "Source 2 to Roblox map converter, command line"
+#define S2R_RC_NAME "s2r-cli"
+#define S2R_RC_FILE "s2r-cli.exe"
+#endif
+#include "version.rc"

@@ -1,0 +1,37 @@
+// Version information shown in the exe's Properties > Details (shared by all four executables).
+// The including file defines S2R_RC_DESCRIPTION, S2R_RC_NAME and S2R_RC_FILE.
+#include <winres.h>
+
+#define S2R_RC_VERSION 1,1,0,0
+#define S2R_RC_VERSION_TEXT "1.1.0"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION S2R_RC_VERSION
+ PRODUCTVERSION S2R_RC_VERSION
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "CombineSupremacy"
+            VALUE "FileDescription", S2R_RC_DESCRIPTION
+            VALUE "FileVersion", S2R_RC_VERSION_TEXT
+            VALUE "InternalName", S2R_RC_NAME
+            VALUE "LegalCopyright", "© 2026 CombineSupremacy"
+            VALUE "Authors", "CombineSupremacy"
+            VALUE "Comments", "Generated with Source2ToRoblox by CombineSupremacy. Made with help from Claude (Anthropic)."
+            VALUE "OriginalFilename", S2R_RC_FILE
+            VALUE "ProductName", "Source2ToRoblox"
+            VALUE "ProductVersion", S2R_RC_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
