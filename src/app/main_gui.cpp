@@ -523,9 +523,10 @@ void App::drawMenu() {
     // The app's icon at the left of the menu bar, as tall as the bar's text.
     float side = std::floor(ImGui::GetFontSize() * 1.2f);
     if (ImTextureID logo = logoTexture(static_cast<int>(side))) {
-        // Centred on the menu bar's text line without making the line taller.
+        // Centred on the whole menu bar: the cursor is at the bar's top edge, and the menu text sits FramePadding.y
+        // below it (the bar is GetFrameHeight() tall).
         ImVec2 pos = ImGui::GetCursorScreenPos();
-        float top = pos.y + (ImGui::GetFontSize() - side) * 0.5f;
+        float top = pos.y + (ImGui::GetFrameHeight() - side) * 0.5f;
         ImGui::GetWindowDrawList()->AddImage(logo, ImVec2(pos.x, top), ImVec2(pos.x + side, top + side));
         ImGui::Dummy(ImVec2(side, ImGui::GetFontSize()));
     }
