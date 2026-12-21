@@ -1,9 +1,10 @@
 // Version information shown in the exe's Properties > Details (shared by all four executables).
 // The including file defines S2R_RC_DESCRIPTION, S2R_RC_NAME and S2R_RC_FILE.
 #include <winres.h>
+#include "Version.h"
 
-#define S2R_RC_VERSION 1,1,0,0
-#define S2R_RC_VERSION_TEXT "1.1.0"
+#define S2R_RC_VERSION S2R_VERSION_RC
+#define S2R_RC_VERSION_TEXT S2R_VERSION_TEXT
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION S2R_RC_VERSION

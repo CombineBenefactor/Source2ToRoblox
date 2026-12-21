@@ -4,6 +4,7 @@
 #include "app/JobQueue.h"
 #include "app/Edition.h"
 #include "app/FlaggedStore.h"
+#include "app/Version.h"
 #include "convert/CloudFinalize.h"
 #include "convert/ContentCheck.h"
 #include "convert/ClipGore.h"
@@ -589,7 +590,7 @@ void App::drawMenu() {
             ImGui::SameLine();
         }
         ImGui::BeginGroup();
-        ImGui::Text("%s 1.1", kAppTitle);
+        ImGui::Text("%s %s", kAppTitle, S2R_VERSION_TEXT);
         ImGui::TextDisabled("Converts Source 2 maps to Roblox places. Generated with Source2ToRoblox by CombineSupremacy.");
         ImGui::TextDisabled("Made with help from Claude (Anthropic).");
         ImGui::EndGroup();

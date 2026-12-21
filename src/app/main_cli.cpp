@@ -19,6 +19,7 @@
 #include "convert/ClipGore.h"
 #include "app/Edition.h"
 #include "app/FlaggedStore.h"
+#include "app/Version.h"
 
 #include "EmbeddedPlugin.h"
 
@@ -482,7 +483,7 @@ static int showSettingsCommand() {
 }
 
 static void printUsage() {
-    std::cerr << kAppTitle << " command line\n"
+    std::cerr << kAppTitle << " " S2R_VERSION_TEXT " command line\n"
         "\n"
         "  s2r-cli games                               List detected Source 2 games\n"
         "  s2r-cli maps <game> [mod]                   List maps of a game (name, app id or folder)\n"

@@ -140,7 +140,8 @@ Source layout:
 
 ## Making a release
 
-1. Raise the version in `src/app/version.rc` (`S2R_RC_VERSION` and `S2R_RC_VERSION_TEXT`), commit.
+1. Raise the version in `src/app/Version.h` (`S2R_VERSION_RC` and `S2R_VERSION_TEXT`), commit. The exe details, the
+   Help menu, the command line and the zip names all take it from there.
 2. `build.bat`, then `powershell -ExecutionPolicy Bypass -File tools\package.ps1`. This writes
    `dist\Source2ToRoblox-v<version>-win64.zip` and `dist\Source2ToRoblox-Cloud-v<version>-win64.zip`.
 3. Tag and publish it with both zips attached:

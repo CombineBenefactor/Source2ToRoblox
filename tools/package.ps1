@@ -1,7 +1,7 @@
 # Builds the release zips in dist\ from build\<Config> and the files in packaging\.
 #   powershell -ExecutionPolicy Bypass -File tools\package.ps1
 # Produces dist\Source2ToRoblox-v<version>-win64.zip and dist\Source2ToRoblox-Cloud-v<version>-win64.zip
-# (the version comes from src\app\version.rc). Run build.bat first.
+# (the version comes from src\app\Version.h). Run build.bat first.
 param([string]$Config = "Release")
 $ErrorActionPreference = "Stop"
 
@@ -11,8 +11,8 @@ $dist = Join-Path $root "dist"
 $packaging = Join-Path $root "packaging"
 $ort = Join-Path $root "third_party\onnxruntime"
 
-$rc = Get-Content (Join-Path $root "src\app\version.rc") -Raw
-if ($rc -notmatch 'S2R_RC_VERSION_TEXT\s+"([0-9.]+)"') { throw "No version found in src\app\version.rc" }
+$rc = Get-Content (Join-Path $root "src\app\Version.h") -Raw
+if ($rc -notmatch 'S2R_VERSION_TEXT\s+"([0-9.]+)"') { throw "No version found in src\app\Version.h" }
 $version = $Matches[1]
 
 $editions = @(
