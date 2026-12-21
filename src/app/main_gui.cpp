@@ -319,6 +319,11 @@ private:
     void drawPopups();
     void drawFlaggedWindow();
     ImTextureID thumbnail(const FlaggedEntry& e, ImVec2& size);
+    // The app's logo (the S2R_LOGO resource), drawn in the menu bar and the Help menu; textures cached per pixel size.
+    ImTextureID logoTexture(int px);
+    std::optional<Image> logo_;
+    bool logoLoaded_ = false;
+    std::map<int, ID3D11ShaderResourceView*> logoTextures_;
 
     // Flagged images (content check)
     struct ApproveResult {
@@ -515,6 +520,15 @@ void App::frame() {
 
 void App::drawMenu() {
     if (!ImGui::BeginMenuBar()) return;
+    // The app's icon at the left of the menu bar, as tall as the bar's text.
+    float side = std::floor(ImGui::GetFontSize() * 1.2f);
+    if (ImTextureID logo = logoTexture(static_cast<int>(side))) {
+        // Centred on the menu bar's text line without making the line taller.
+        ImVec2 pos = ImGui::GetCursorScreenPos();
+        float top = pos.y + (ImGui::GetFontSize() - side) * 0.5f;
+        ImGui::GetWindowDrawList()->AddImage(logo, ImVec2(pos.x, top), ImVec2(pos.x + side, top + side));
+        ImGui::Dummy(ImVec2(side, ImGui::GetFontSize()));
+    }
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("Add game folder...")) {
             if (auto dir = pickFolder(hwnd_, L"Select a Source 2 game folder")) {
@@ -568,9 +582,16 @@ void App::drawMenu() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
+        float big = std::floor(ImGui::GetFontSize() * 3.2f);
+        if (ImTextureID logo = logoTexture(static_cast<int>(big))) {
+            ImGui::Image(logo, ImVec2(big, big));
+            ImGui::SameLine();
+        }
+        ImGui::BeginGroup();
         ImGui::Text("%s 1.1", kAppTitle);
         ImGui::TextDisabled("Converts Source 2 maps to Roblox places. Generated with Source2ToRoblox by CombineSupremacy.");
         ImGui::TextDisabled("Made with help from Claude (Anthropic).");
+        ImGui::EndGroup();
         ImGui::Separator();
         if (kCloudEdition)
             ImGui::TextWrapped("1. Pick a game and maps, add them to the queue.\n2. In Settings, set your Open Cloud API key, creator, and the "
@@ -1196,6 +1217,62 @@ void App::drawSettings() {
     }
 }
 
+namespace {
+ID3D11ShaderResourceView* createTexture(const Image& img) {
+    if (img.empty() || !g_device) return nullptr;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = static_cast<UINT>(img.width);
+    desc.Height = static_cast<UINT>(img.height);
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sub{img.rgba.data(), static_cast<UINT>(img.width * 4), 0};
+    ID3D11Texture2D* tex = nullptr;
+    ID3D11ShaderResourceView* srv = nullptr;
+    if (SUCCEEDED(g_device->CreateTexture2D(&desc, &sub, &tex)) && tex) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+        sd.Format = desc.Format;
+        sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        sd.Texture2D.MipLevels = 1;
+        g_device->CreateShaderResourceView(tex, &sd, &srv);
+        tex->Release();
+    }
+    return srv;
+}
+} // namespace
+
+ImTextureID App::logoTexture(int px) {
+    px = std::clamp(px, 8, 256);
+    if (auto it = logoTextures_.find(px); it != logoTextures_.end()) return reinterpret_cast<ImTextureID>(it->second);
+    if (!logoLoaded_) {
+        logoLoaded_ = true;
+        HMODULE module = GetModuleHandleW(nullptr);
+        if (HRSRC res = FindResourceW(module, L"S2R_LOGO", RT_RCDATA))
+            if (HGLOBAL data = LoadResource(module, res)) {
+                auto* bytes = static_cast<const uint8_t*>(LockResource(data));
+                DWORD size = SizeofResource(module, res);
+                if (bytes && size) logo_ = decodeImageFile(std::vector<uint8_t>(bytes, bytes + size));
+            }
+    }
+    ID3D11ShaderResourceView* srv = nullptr;
+    if (logo_) {
+        // Shrunk to the exact size with premultiplied alpha, so the transparent edge does not turn dark.
+        Image pm = *logo_;
+        for (size_t i = 0; i + 3 < pm.rgba.size(); i += 4)
+            for (int c = 0; c < 3; ++c) pm.rgba[i + c] = static_cast<uint8_t>((pm.rgba[i + c] * pm.rgba[i + 3] + 127) / 255);
+        Image shrunk = pm.resized(px, px);
+        for (size_t i = 0; i + 3 < shrunk.rgba.size(); i += 4)
+            if (uint8_t a = shrunk.rgba[i + 3])
+                for (int c = 0; c < 3; ++c) shrunk.rgba[i + c] = static_cast<uint8_t>(std::min(255, (shrunk.rgba[i + c] * 255 + a / 2) / a));
+        srv = createTexture(shrunk);
+    }
+    logoTextures_[px] = srv; // also when missing, so the resource is not looked up every frame
+    return reinterpret_cast<ImTextureID>(srv);
+}
+
 ImTextureID App::thumbnail(const FlaggedEntry& e, ImVec2& size) {
     auto it = thumbs_.find(e.id);
     if (it == thumbs_.end()) {
@@ -1205,24 +1282,8 @@ ImTextureID App::thumbnail(const FlaggedEntry& e, ImVec2& size) {
             if (!e.preview.empty() && fs::exists(e.preview, ec)) {
                 if (auto img = decodeImageFile(readFileBytes(e.preview))) {
                     Image thumbImg = img->downscaledToFit(160);
-                    D3D11_TEXTURE2D_DESC desc{};
-                    desc.Width = static_cast<UINT>(thumbImg.width);
-                    desc.Height = static_cast<UINT>(thumbImg.height);
-                    desc.MipLevels = 1;
-                    desc.ArraySize = 1;
-                    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-                    desc.SampleDesc.Count = 1;
-                    desc.Usage = D3D11_USAGE_DEFAULT;
-                    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-                    D3D11_SUBRESOURCE_DATA sub{thumbImg.rgba.data(), static_cast<UINT>(thumbImg.width * 4), 0};
-                    ID3D11Texture2D* tex = nullptr;
-                    if (SUCCEEDED(g_device->CreateTexture2D(&desc, &sub, &tex)) && tex) {
-                        D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
-                        sd.Format = desc.Format;
-                        sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-                        sd.Texture2D.MipLevels = 1;
-                        g_device->CreateShaderResourceView(tex, &sd, &t.srv);
-                        tex->Release();
+                    t.srv = createTexture(thumbImg);
+                    if (t.srv) {
                         t.w = thumbImg.width;
                         t.h = thumbImg.height;
                     }
@@ -1626,10 +1687,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
     WNDCLASSEXW wc{sizeof(wc), CS_CLASSDC, wndProc, 0, 0, instance, LoadIconW(instance, L"IDI_APP"), LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr,
                    L"Source2ToRobloxWindow", nullptr};
     if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIconSm = static_cast<HICON>(LoadImageW(instance, L"IDI_APP", IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
     RegisterClassExW(&wc);
     int w = static_cast<int>(1400 * scale), h = static_cast<int>(860 * scale);
     HWND hwnd = CreateWindowW(wc.lpszClassName, kAppTitleW, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h, nullptr, nullptr,
                               instance, nullptr);
+    // Title bar and taskbar icons in the sizes this monitor's DPI wants (the class icons are 96-DPI sizes).
+    if (UINT dpi = GetDpiForWindow(hwnd)) {
+        int bigSize = GetSystemMetricsForDpi(SM_CXICON, dpi), smallSize = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+        if (auto icon = static_cast<HICON>(LoadImageW(instance, L"IDI_APP", IMAGE_ICON, bigSize, bigSize, 0)))
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+        if (auto icon = static_cast<HICON>(LoadImageW(instance, L"IDI_APP", IMAGE_ICON, smallSize, smallSize, 0)))
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
+    }
     // Use the DPI of the monitor the window actually opened on.
     if (float actual = ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd); actual > 0 && std::abs(actual - scale) > 0.01f) {
         RECT rc;

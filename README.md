@@ -1,4 +1,16 @@
-# Source2ToRoblox
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/icon-dark-bg.png">
+    <img src="assets/icon.png" width="160" alt="Source2ToRoblox icon">
+  </picture>
+</p>
+
+<h1 align="center">Source2ToRoblox</h1>
+
+<p align="center">Turn Source 2 maps into Roblox places.<br>
+<a href="../../releases"><b>Download</b></a> · <a href="#getting-started-classic">Getting started</a> · <a href="#content-check">Content check</a> · <a href="#building-from-source">Building</a></p>
+
+---
 
 Converts Source 2 maps (Half-Life: Alyx, Counter-Strike 2, ...) into Roblox places. Map geometry becomes Parts with
 textures lined up like in the original, props become MeshParts, and lighting, the sky, fog, post-processing and
@@ -123,6 +135,7 @@ Source layout:
 | `src/app` | The app window, the CLI, settings, queue, flagged images |
 | `plugin`, `scripts` | The Studio plugin and the in-game Lua scripts (embedded into the programs) |
 | `packaging` | The README and licenses that go into the release zips |
+| `assets` | The app icon (light, and on a dark background) as PNG and SVG |
 | `tools/gore` | Calibration tools for the blood/gore descriptions and thresholds |
 
 ## Making a release

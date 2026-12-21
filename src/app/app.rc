@@ -10,3 +10,7 @@
 #define S2R_RC_FILE "Source2ToRoblox.exe"
 #endif
 #include "version.rc"
+
+// App icon (Explorer, title bar, taskbar) and the logo drawn in the app's menu bar.
+IDI_APP ICON "icon.ico"
+S2R_LOGO RCDATA "logo.png"

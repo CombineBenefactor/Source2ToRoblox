@@ -10,3 +10,5 @@
 #define S2R_RC_FILE "s2r-cli.exe"
 #endif
 #include "version.rc"
+
+IDI_APP ICON "icon.ico"
