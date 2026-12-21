@@ -571,11 +571,30 @@ void MapConverter::collectWorld() {
             }
         return out;
     };
+    // Compiled maps bake prop_statics into world-node models ("mesh_model12", "_mt_<material>") and drop the prop's
+    // model path; its materials survive and are usually named after the prop (models/props_junk/trashbin02.vmat).
+    // Named after the material with the most triangles.
+    auto nameFromMaterials = [](const ModelInfo& model, int skin, const std::vector<int>& calls) {
+        std::map<std::string, size_t> tris;
+        int callIndex = -1;
+        for (auto& mesh : model.meshes)
+            for (auto& sm : mesh.subMeshes) {
+                ++callIndex;
+                if (std::find(calls.begin(), calls.end(), callIndex) == calls.end()) continue;
+                tris[baseName(normalizeResourcePath(model.remapMaterial(sm.material, skin)))] += sm.indices.size() / 3;
+            }
+        std::string best;
+        size_t most = 0;
+        for (auto& [name, n] : tris)
+            if (n > most && !name.empty()) best = name, most = n;
+        return best;
+    };
     size_t bakedPropObjects = 0;
     auto addWorld = [&](const std::string& name, const ModelInfo& model, const Affine& xf, const Vec3& tint, int skin,
-                        const std::vector<int>& drawCalls) {
+                        const std::vector<int>& drawCalls, const std::string& partName = {}) {
         WorldObject obj;
         obj.name = name;
+        obj.partName = partName;
         Mat3 normalMat = inverse(xf.m).transposed();
         int callIndex = -1;
         for (auto& mesh : model.meshes)
@@ -636,6 +655,7 @@ void MapConverter::collectWorld() {
                 p.model = path;
                 p.name = baseName(path);
                 if (auto pos = p.name.find("agg_merge_"); pos != std::string::npos) p.name = p.name.substr(pos + 10);
+                else if (std::string fromMat = nameFromMaterials(model, skin, propCalls); !fromMat.empty()) p.name = fromMat;
                 p.skin = skin;
                 p.transform = so.transform;
                 p.tint = {so.tint.x, so.tint.y, so.tint.z};
@@ -669,11 +689,14 @@ void MapConverter::collectWorld() {
         if (brush || isWorldModel(model)) {
             if (!set_.includeBrushEntities) continue;
             auto [worldCalls, propCalls] = splitDrawCalls(*it->second, skin, {});
-            if (!worldCalls.empty()) addWorld(cls + "_" + baseName(model), *it->second, e.transform(), tint, skin, worldCalls);
+            if (!worldCalls.empty())
+                addWorld(cls + "_" + baseName(model), *it->second, e.transform(), tint, skin, worldCalls,
+                         e.targetname().empty() ? std::string() : sanitizeName(e.targetname()));
             if (!propCalls.empty() && set_.includeProps) {
                 PropPlacement p;
                 p.model = model;
-                p.name = e.targetname().empty() ? baseName(model) : sanitizeName(e.targetname());
+                p.name = e.targetname().empty() ? nameFromMaterials(*it->second, skin, propCalls) : sanitizeName(e.targetname());
+                if (p.name.empty()) p.name = baseName(model);
                 p.skin = skin;
                 p.transform = e.transform();
                 p.tint = tint;
@@ -1679,10 +1702,13 @@ void MapConverter::buildWorldInstances() {
                     parent->addTag("S2R_Union");
                     ++result_.unionGroups;
                 }
+                // Compiled maps merge Hammer's solids per material, so a Part is named after its material (or its brush
+                // entity); the solids' own names are not in the map.
+                const std::string partName = obj.partName.empty() ? sanitizeName(baseName(s.material)) : obj.partName;
                 for (size_t i = start; i < end; ++i) {
                     const PartSpec& ps = *sorted[i];
                     bool wedge = ps.kind == PartSpec::Kind::Wedge;
-                    Instance* p = parent->add(wedge ? "WedgePart" : "Part", wedge ? "Wedge" : "Part");
+                    Instance* p = parent->add(wedge ? "WedgePart" : "Part", partName);
                     basePartProps(*p, ps.cframe, ps.size, true);
                     if (!wedge) p->set("shape", EnumValue{enums::Block});
                     applyPartAppearance(*p, s, true);
@@ -1762,8 +1788,9 @@ void MapConverter::buildPropInstances() {
         double sx = length(c0), sy = length(c1), sz = length(c2);
         if (sx < 1e-9 || sy < 1e-9 || sz < 1e-9) continue;
         Mat3 R = orthonormalize(Mat3::fromColumns(c0 / sx, c1 / sy, c2 / sz));
+        // A prop with several meshes (one per material) becomes one Model; every mesh is named after the prop.
         Instance* parent = folder;
-        if (ps.size() > 1) parent = folder->add("Folder", p.name);
+        if (ps.size() > 1) parent = folder->add("Model", p.name);
         for (auto& piece : ps) {
             if (const MatInfo& pm = matInfo(piece.material); pm.heldBack && (pm.overlay || pm.alphaTest || pm.translucent)) continue;
             auto& mesh = meshes_.at(piece.meshHash);

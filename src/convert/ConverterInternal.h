@@ -148,6 +148,7 @@ struct ModelPiece {
 
 struct WorldObject {
     std::string name;
+    std::string partName; // Part name (a brush entity's name); empty: each Part is named after its material
     std::vector<GeoTriangle> triangles;
     std::vector<GeoTriangle> meshTriangles; // surfaces that must stay meshes (decals, cutouts, translucent)
     GeoResult geo;

@@ -13,8 +13,9 @@
 ---
 
 Converts Source 2 maps (Half-Life: Alyx, Counter-Strike 2, ...) into Roblox places. Map geometry becomes Parts with
-textures lined up (and rotated) like in the original, props become MeshParts, and both get PBR materials (normal,
-roughness and metalness maps, and the glow of self-illuminated surfaces such as lamps and screens). Lighting, the sky, fog, post-processing and
+textures lined up (and rotated) like in the original, named after their material. Props become MeshParts named after
+the prop, one Model per prop that has several meshes. Both get PBR materials (normal, roughness and metalness maps,
+and the glow of self-illuminated surfaces such as lamps and screens). Lighting, the sky, fog, post-processing and
 soundscapes are carried over. Textures, meshes and sounds are uploaded to your Roblox account through Roblox Open
 Cloud, each asset only once.
 
