@@ -7,6 +7,7 @@
 --   * aligns the sun with the converted light_environment,
 --   * builds the texture packs of converted MaterialVariants and adds SurfaceAppearances (PBR maps, alpha cutouts) to
 --     MeshParts, paced so Roblox's texture-pack rate limit is not hit (published places only).
+-- A progress window shows the running step, how far along it is, the time left and a Cancel button.
 -- Installed by the Source2ToRoblox app into %LOCALAPPDATA%\Roblox\Plugins.
 
 local CollectionService = game:GetService("CollectionService")
@@ -27,11 +28,248 @@ pbrButton.ClickableWhenViewportHidden = true
 
 local busy = false
 
+-- Progress window ---------------------------------------------------------------------------------------------------
+-- Opens when Finalize Map, Apply PBR or Build Unions starts: the step, a bar for it, time left, the latest message
+-- and a Cancel button (stops after the current item; what is done stays, Ctrl+Z undoes it).
+local progressWidget = plugin:CreateDockWidgetPluginGui("S2R_Progress",
+	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Bottom, false, false, 460, 150, 320, 140))
+progressWidget.Name = "S2R_Progress"
+progressWidget.Title = "Source2ToRoblox"
+
+local ui = {}
+do
+	local root = Instance.new("Frame")
+	root.Name = "Root"
+	root.Size = UDim2.fromScale(1, 1)
+	root.BorderSizePixel = 0
+	root.Parent = progressWidget
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 10), UDim.new(0, 10)
+	pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 12), UDim.new(0, 12)
+	pad.Parent = root
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 6)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = root
+	local function label(name, order, bold, wrap)
+		local l = Instance.new("TextLabel")
+		l.Name = name
+		l.LayoutOrder = order
+		l.BackgroundTransparency = 1
+		l.Size = UDim2.new(1, 0, 0, 18)
+		l.FontFace = Font.new("rbxasset://fonts/families/BuilderSans.json", bold and Enum.FontWeight.Bold or Enum.FontWeight.Regular)
+		l.TextSize = bold and 17 or 15
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		if wrap then -- long messages (e.g. why a step stopped) wrap onto more lines
+			l.TextWrapped = true
+			l.AutomaticSize = Enum.AutomaticSize.Y
+		else
+			l.TextTruncate = Enum.TextTruncate.AtEnd
+		end
+		l.Text = ""
+		l.Parent = root
+		return l
+	end
+	ui.root = root
+	ui.title = label("Title", 1, true)
+	ui.step = label("Step", 2, false, true)
+	local bar = Instance.new("Frame")
+	bar.Name = "Bar"
+	bar.LayoutOrder = 3
+	bar.Size = UDim2.new(1, 0, 0, 14)
+	bar.BorderSizePixel = 0
+	bar.ClipsDescendants = true
+	bar.Parent = root
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 4)
+	corner.Parent = bar
+	ui.barStroke = Instance.new("UIStroke")
+	ui.barStroke.Parent = bar
+	local fill = Instance.new("Frame")
+	fill.Name = "Fill"
+	fill.Size = UDim2.fromScale(0, 1)
+	fill.BorderSizePixel = 0
+	fill.Parent = bar
+	corner:Clone().Parent = fill
+	ui.bar, ui.fill = bar, fill
+	ui.counts = label("Counts", 4, false)
+	ui.detail = label("Detail", 5, false, true)
+	local cancel = Instance.new("TextButton")
+	cancel.Name = "CancelButton"
+	cancel.LayoutOrder = 6
+	cancel.Size = UDim2.fromOffset(96, 24)
+	cancel.FontFace = Font.new("rbxasset://fonts/families/BuilderSans.json")
+	cancel.TextSize = 15
+	cancel.Text = "Cancel"
+	cancel.AutoButtonColor = true
+	cancel.Visible = false
+	cancel.Parent = root
+	Instance.new("UICorner", cancel).CornerRadius = UDim.new(0, 4)
+	ui.cancelStroke = Instance.new("UIStroke")
+	ui.cancelStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	ui.cancelStroke.Parent = cancel
+	ui.cancel = cancel
+end
+
+local function applyTheme()
+	local theme = settings().Studio.Theme
+	local function c(name)
+		return theme:GetColor(Enum.StudioStyleGuideColor[name])
+	end
+	ui.root.BackgroundColor3 = c("MainBackground")
+	for _, l in ipairs({ ui.title, ui.step, ui.counts }) do
+		l.TextColor3 = c("MainText")
+	end
+	ui.detail.TextColor3 = c("DimmedText")
+	ui.bar.BackgroundColor3 = c("InputFieldBackground")
+	ui.barStroke.Color = c("Border")
+	ui.fill.BackgroundColor3 = c("DialogMainButton")
+	ui.cancel.BackgroundColor3 = c("Button")
+	ui.cancel.TextColor3 = c("ButtonText")
+	ui.cancelStroke.Color = c("ButtonBorder")
+end
+applyTheme()
+local themeConnection = settings().Studio.ThemeChanged:Connect(applyTheme)
+plugin.Unloading:Connect(function()
+	themeConnection:Disconnect()
+end)
+
+local progress = nil -- the running job: { name, steps, index, start, stepStart, done, total, eta }
+local cancelRequested = false
+
+local function formatDuration(seconds)
+	local s = math.max(0, math.floor(seconds + 0.5))
+	if s < 60 then
+		return string.format("%d s", s)
+	elseif s < 3600 then
+		return string.format("%d:%02d", s // 60, s % 60)
+	end
+	return string.format("%d:%02d:%02d", s // 3600, (s // 60) % 60, s % 60)
+end
+
+local function formatLeft(seconds)
+	local s = math.max(0, math.floor(seconds + 0.5))
+	if s < 60 then
+		return string.format("%d s", s)
+	end
+	local m = math.ceil(s / 60)
+	if m < 60 then
+		return string.format("%d min", m)
+	end
+	return string.format("%d h %d min", m // 60, m % 60)
+end
+
+local function refreshProgress()
+	local p = progress
+	if not p then
+		return
+	end
+	local now = os.clock()
+	ui.title.Text = p.name
+	ui.step.Text = string.format("Step %d of %d: %s", math.max(p.index, 1), #p.steps, p.steps[math.max(p.index, 1)] or "")
+	local fraction = (p.total and p.total > 0) and math.clamp(p.done / p.total, 0, 1) or 0
+	ui.fill.Size = UDim2.fromScale(fraction, 1)
+	local parts = {}
+	if p.total and p.total > 0 then
+		table.insert(parts, string.format("%d / %d (%d%%)", p.done, p.total, math.floor(fraction * 100)))
+		local left = p.eta
+		if not left and p.done > 0 then
+			left = (now - p.stepStart) / p.done * (p.total - p.done)
+		end
+		if left and p.done < p.total then
+			table.insert(parts, "about " .. formatLeft(left) .. " left")
+		end
+	end
+	table.insert(parts, formatDuration(now - p.start) .. " elapsed")
+	ui.counts.Text = table.concat(parts, "   ·   ")
+end
+
+local function progressBegin(name, steps)
+	cancelRequested = false
+	local now = os.clock()
+	progress = { name = name, steps = steps, index = 0, start = now, stepStart = now, done = 0 }
+	ui.detail.Text = ""
+	ui.cancel.Text = "Cancel"
+	ui.cancel.Visible = true
+	progressWidget.Enabled = true
+	refreshProgress()
+	task.spawn(function()
+		local mine = progress
+		while progress == mine do
+			refreshProgress()
+			task.wait(1)
+		end
+	end)
+end
+
+-- Moves to the named step (steps that do not apply are skipped).
+local function progressStep(title)
+	local p = progress
+	if not p then
+		return
+	end
+	p.index = table.find(p.steps, title) or (p.index + 1)
+	p.done, p.total, p.eta = 0, nil, nil
+	p.stepStart = os.clock()
+	ui.detail.Text = ""
+	refreshProgress()
+end
+
+local function progressSet(done, total, eta)
+	local p = progress
+	if not p then
+		return
+	end
+	p.done, p.total, p.eta = done, total, eta
+	refreshProgress()
+end
+
+local function progressDetail(text)
+	if progress then
+		ui.detail.Text = text
+	end
+end
+
+local function progressEnd(message, complete)
+	local p = progress
+	if not p then
+		return
+	end
+	progress = nil
+	ui.title.Text = p.name
+	ui.step.Text = message
+	if complete then
+		ui.fill.Size = UDim2.fromScale(1, 1)
+	end
+	ui.counts.Text = "Took " .. formatDuration(os.clock() - p.start)
+	ui.cancel.Visible = false
+end
+
+local function cancelled()
+	return cancelRequested
+end
+
+ui.cancel.Activated:Connect(function()
+	if progress and not cancelRequested then
+		cancelRequested = true
+		ui.cancel.Text = "Stopping..."
+		ui.detail.Text = "Stopping after the current item..."
+	end
+end)
+
 local function log(fmt, ...)
-	print("[S2R] " .. string.format(fmt, ...))
+	local message = string.format(fmt, ...)
+	print("[S2R] " .. message)
+	progressDetail(message)
+end
+
+local function warnS2R(message)
+	warn("[S2R] " .. message)
+	progressDetail(message)
 end
 
 local function solveSun()
+	progressStep("Aligning the sun")
 	local dir = Lighting:GetAttribute("S2R_SunDirection")
 	if typeof(dir) ~= "Vector3" then
 		return
@@ -106,8 +344,18 @@ local function resolveMeshes()
 			end
 		end
 	end
+	local ids = {}
+	for id in pairs(byModel) do
+		table.insert(ids, id)
+	end
+	progressStep("Resolving meshes")
+	progressSet(0, #ids)
 	local resolved = 0
-	for id, parts in pairs(byModel) do
+	for k, id in ipairs(ids) do
+		if cancelled() then
+			break
+		end
+		local parts = byModel[id]
 		local model = loadModel(id)
 		if model then
 			local sources = {}
@@ -127,8 +375,9 @@ local function resolveMeshes()
 			end
 			model:Destroy()
 		else
-			warn("[S2R] Could not load mesh model asset " .. tostring(id))
+			warnS2R("Could not load mesh model asset " .. tostring(id))
 		end
+		progressSet(k, #ids)
 		task.wait()
 	end
 	if resolved > 0 then
@@ -137,10 +386,21 @@ local function resolveMeshes()
 end
 
 local function fixCollisions()
-	local cache = {}
-	local fixed = 0
+	progressStep("Fixing collisions")
+	local list = {}
 	for _, part in ipairs(workspace:GetDescendants()) do
 		if part:IsA("MeshPart") and part:GetAttribute("S2R_FixCollision") and part.MeshId ~= "" then
+			table.insert(list, part)
+		end
+	end
+	progressSet(0, #list)
+	local cache = {}
+	local fixed = 0
+	for i, part in ipairs(list) do
+		if cancelled() then
+			break
+		end
+		if part.Parent then
 			local key = part.MeshId .. "|" .. part.CollisionFidelity.Name
 			local src = cache[key]
 			if src == nil then
@@ -158,13 +418,14 @@ local function fixCollisions()
 				applyMeshKeepingLook(part, src)
 				part:SetAttribute("S2R_FixCollision", nil)
 				fixed += 1
-				if fixed % 25 == 0 then
-					log("Fixed collision for %d mesh parts...", fixed)
-					task.wait()
-				end
 			end
 		end
+		if i % 25 == 0 then
+			progressSet(i, #list)
+			task.wait()
+		end
 	end
+	progressSet(#list, #list)
 	if fixed > 0 then
 		log("Fixed collision for %d mesh parts", fixed)
 	end
@@ -177,9 +438,14 @@ local function buildUnions()
 		RenderFidelity = Enum.RenderFidelity.Automatic,
 		SplitApart = false,
 	}
+	progressStep("Building unions")
+	progressSet(0, #groups)
 	log("Building %d unions...", #groups)
 	local made, failed = 0, 0
 	for i, model in ipairs(groups) do
+		if cancelled() then
+			break
+		end
 		if (model:IsA("Folder") or model:IsA("Model")) and model.Parent then
 			local parts = {}
 			for _, c in ipairs(model:GetChildren()) do
@@ -205,13 +471,13 @@ local function buildUnions()
 					made += 1
 				else
 					failed += 1
-					warn("[S2R] Union failed for " .. model:GetFullName() .. ": " .. tostring(result))
+					warnS2R("Union failed for " .. model:GetFullName() .. ": " .. tostring(result))
 					CollectionService:RemoveTag(model, "S2R_Union")
 				end
 			end
 		end
+		progressSet(i, #groups)
 		if i % 10 == 0 then
-			log("Unions: %d / %d", i, #groups)
 			task.wait()
 		end
 	end
@@ -371,15 +637,17 @@ local function collectPackJobs()
 end
 
 local function buildTexturePacks()
+	progressStep("Building texture packs")
 	if game.PlaceId == 0 then
-		warn("[S2R] Texture packs (PBR maps of MaterialVariants, SurfaceAppearances and Textures) only load in a published place. "
+		warnS2R("Texture packs (PBR maps of MaterialVariants, SurfaceAppearances and Textures) only load in a published place. "
 			.. "Publish this place first (File > Publish to Roblox), then press Finalize Map or Apply PBR again.")
-		return
+		return "Texture packs only load in a published place. Publish it (File > Publish to Roblox), then press Apply PBR again."
 	end
+	progressDetail("Looking for materials...")
 	local jobs = collectPackJobs()
 	if #jobs == 0 then
 		log("No texture packs to build")
-		return
+		return "No texture packs to build"
 	end
 	local spacing = PACK_SPACING_START
 	local streak = 0
@@ -396,7 +664,8 @@ local function buildTexturePacks()
 	local tries = {}
 	local recent = {} -- { job, at }
 	local done = 0
-	while #queue > 0 do
+	progressSet(0, #jobs, #jobs * spacing)
+	while #queue > 0 and not cancelled() do
 		local job = table.remove(queue, 1)
 		tries[job] = (tries[job] or 0) + 1
 		job.run()
@@ -419,12 +688,19 @@ local function buildTexturePacks()
 				if tries[rj] < PACK_MAX_TRIES then
 					table.insert(queue, 1, rj)
 				else
-					warn("[S2R] Giving up on the texture pack for " .. tostring(rj.name) .. " after " .. PACK_MAX_TRIES .. " tries")
+					warnS2R("Giving up on the texture pack for " .. tostring(rj.name) .. " after " .. PACK_MAX_TRIES .. " tries")
 				end
 			end
 			recent = {}
 			lastFailure = 0
-			task.wait(PACK_COOLDOWN)
+			for left = PACK_COOLDOWN, 1, -1 do
+				if cancelled() then
+					break
+				end
+				progressDetail(string.format("Rate limited by Roblox: retrying %d material(s) in %d s", #retry, left))
+				progressSet(done, #jobs, left + #queue * spacing)
+				task.wait(1)
+			end
 		else
 			done += 1
 			streak += 1
@@ -438,34 +714,47 @@ local function buildTexturePacks()
 			if done % 10 == 0 then
 				log("Texture packs: %d / %d", done, #jobs)
 			end
+			progressSet(done, #jobs, #queue * spacing)
 		end
 	end
 	conn:Disconnect()
 	log("Texture packs built for %d materials. Publish the place to keep them.", done)
 end
 
-local function run(name, fn)
+-- Runs one toolbar action as a single undo step, with the progress window. fn may return a message to end with
+-- (e.g. why it stopped early).
+local function run(name, title, steps, fn)
 	if busy then
 		warn("[S2R] Already running")
+		progressWidget.Enabled = true
 		return
 	end
 	busy = true
+	progressBegin(title, steps)
 	local recording = ChangeHistoryService:TryBeginRecording(name)
-	local ok, err = pcall(fn)
+	local ok, result = pcall(fn)
 	if recording then
 		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end
 	busy = false
 	if not ok then
-		warn("[S2R] " .. name .. " failed: " .. tostring(err))
+		warn("[S2R] " .. name .. " failed: " .. tostring(result))
+		progressEnd("Failed: " .. tostring(result), false)
+	elseif cancelRequested then
+		log("%s cancelled", name)
+		progressEnd("Cancelled. What was finished is kept (Ctrl+Z undoes it).", false)
+	elseif type(result) == "string" then
+		progressEnd(result, false)
 	else
 		log("%s finished", name)
+		progressEnd("Finished", true)
 	end
 end
 
 -- Preview Textures (S2R_Texture) make world parts textured before the place is published. Once the MaterialVariant
 -- texture packs are built they are no longer needed (and unions would drop them anyway).
 local function removePreviewTextures()
+	progressStep("Removing preview textures")
 	local n = 0
 	for _, d in ipairs(workspace:GetDescendants()) do
 		if d:IsA("Texture") and d.Name == "S2R_Texture" then
@@ -478,20 +767,35 @@ local function removePreviewTextures()
 	end
 end
 
+local FINALIZE_STEPS = { "Aligning the sun", "Resolving meshes", "Fixing collisions", "Building texture packs",
+	"Removing preview textures", "Building unions" }
+
 finalizeButton.Click:Connect(function()
-	run("S2R Finalize Map", function()
+	run("S2R Finalize Map", "Finalize Map", FINALIZE_STEPS, function()
 		pcall(solveSun)
 		resolveMeshes()
+		if cancelled() then
+			return
+		end
 		fixCollisions()
+		if cancelled() then
+			return
+		end
 		if game.PlaceId == 0 then
 			warn("[S2R] This place is not published yet. Unions and material texture packs are skipped so the preview "
 				.. "textures stay visible. Publish it (File > Publish to Roblox), then press Finalize Map again.")
-			return
+			return "Meshes and collisions done. Publish the place (File > Publish to Roblox), then press Finalize Map again "
+				.. "for texture packs and unions."
 		end
 		buildTexturePacks()
+		if cancelled() then
+			return
+		end
 		removePreviewTextures()
 		buildUnions()
-		workspace:SetAttribute("S2R_Finalized", true)
+		if not cancelled() then
+			workspace:SetAttribute("S2R_Finalized", true)
+		end
 	end)
 end)
 
@@ -501,12 +805,12 @@ unionButton.Click:Connect(function()
 			.. "Publish first, then use Finalize Map.")
 		return
 	end
-	run("S2R Build Unions", function()
+	run("S2R Build Unions", "Build Unions", { "Removing preview textures", "Building unions" }, function()
 		removePreviewTextures()
 		buildUnions()
 	end)
 end)
 
 pbrButton.Click:Connect(function()
-	run("S2R Apply PBR", buildTexturePacks)
+	run("S2R Apply PBR", "Apply PBR", { "Building texture packs" }, buildTexturePacks)
 end)

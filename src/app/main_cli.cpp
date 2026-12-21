@@ -246,10 +246,29 @@ static int selfTestCommand() {
 
 // Dev tool: shader / texture slot statistics for every material a map uses.
 // Dev: writes a small model with the Texture / SurfaceAppearance properties the converter sets (place writer test).
-static int writeTestModelCommand(const char* out) {
+// With asset ids it also adds a plate whose Top Texture has those maps but no texture pack (as in a converted place).
+static int writeTestModelCommand(int argc, char** argv) {
     using namespace rbx;
+    const char* out = argv[2];
     Instance root("DataModel");
     Instance* model = root.add("Model", "S2R_WriterTest");
+    if (argc >= 7) {
+        Instance* part = model->add("Part", "PbrPlate");
+        part->set("Anchored", true);
+        part->set("size", Vector3f{16, 0.4f, 16});
+        CFrameF cf;
+        cf.p = {0, 5, 140};
+        part->set("CFrame", cf);
+        Instance* t = part->add("Texture", "Texture");
+        t->set("Face", EnumValue{enums::Top});
+        t->set("Texture", ContentId{argv[3]});
+        t->set("NormalMap", ContentId{argv[4]});
+        t->set("RoughnessMap", ContentId{argv[5]});
+        t->set("MetalnessMap", ContentId{argv[6]});
+        t->set("StudsPerTileU", 8.0f);
+        t->set("StudsPerTileV", 8.0f);
+        t->setAttribute("S2R_Pbr", true);
+    }
     for (int i = 0; i < 3; ++i) {
         Instance* t = model->add("Texture", std::format("T{}", i));
         t->set("Texture", ContentId{"rbxassetid://76208147260101"});
@@ -972,7 +991,7 @@ int main(int argc, char** argv) {
         if (cmd == "meshinfo" && argc >= 6) return meshInfoCommand(argv[2], argv[3], argv[4], argv[5]);
         if (cmd == "materials" && argc >= 5) return materialsCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "texplace" && argc >= 14) return texPlaceCommand(argv);
-        if (cmd == "write-test-model" && argc >= 3) return writeTestModelCommand(argv[2]);
+        if (cmd == "write-test-model" && argc >= 3) return writeTestModelCommand(argc, argv);
         if (cmd == "selfillum" && argc >= 5) return selfIllumCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "events" && argc >= 5) return eventsCommand(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
         if (cmd == "tex" && argc >= 5) return dumpTexture(argv[2], argv[3], argv[4]);

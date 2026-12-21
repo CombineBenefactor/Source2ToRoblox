@@ -51,7 +51,8 @@ Unzip it somewhere you can write to (for example Documents), not into Program Fi
 3. **Tools > Install Roblox Studio plugin**, then restart Roblox Studio.
 4. **Maps & Queue**: pick a game, select maps, **Add to queue**, press **Start**. Maps convert one after another.
 5. Open the finished `.rbxl` from the data folder's `output` folder in Studio, publish it
-   (**File > Publish to Roblox**), press **Finalize Map** in the Source2ToRoblox toolbar, and publish again.
+   (**File > Publish to Roblox**), press **Finalize Map** in the Source2ToRoblox toolbar, and publish again. A progress
+   window shows each step, how far along it is and the time left, with a **Cancel** button.
 
 ## Getting started (Cloud)
 
