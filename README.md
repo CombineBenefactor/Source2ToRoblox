@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: light)" srcset="assets/icon-dark-bg.png">
-    <img src="assets/icon.png" width="160" alt="Source2ToRoblox icon">
+    <source media="(prefers-color-scheme: light)" srcset="assets/icon-dark-bg-1024.png">
+    <img src="assets/icon-1024.png" width="160" alt="Source2ToRoblox icon">
   </picture>
 </p>
 
